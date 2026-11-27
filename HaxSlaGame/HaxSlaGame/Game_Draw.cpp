@@ -109,7 +109,6 @@ void Game::Draw() {
                 if (item.data.type == "EQUIP") {
                     rlRotatef(35.0f, 1, 0, 0);
                 }
-                // 自然な白色（ライティングシェーダーで立体的に描画）
                 DrawModel(DataManager::loadedModels[mKey].model, { 0, 0, 0 }, drawScale, WHITE);
             }
             else {
@@ -118,7 +117,6 @@ void Game::Draw() {
             }
             rlPopMatrix();
 
-            // 光の柱（Loot Beam）
             if (item.data.type == "EQUIP" || item.data.type == "ARMOR" || tier >= 3) {
                 float time = (float)GetTime();
                 float pulse = (sinf(time * 4.0f) * 0.5f + 0.5f);
@@ -149,7 +147,27 @@ void Game::Draw() {
             }
         }
 
+        // =====================================================================
+        // ★ 案B: X線自機シルエット描画（手前壁の遮蔽透過パス）
+        // =====================================================================
+        rlDrawRenderBatchActive(); // 現在の描画バッファを確定
+        rlDisableDepthTest();     // 深度テストを一時無効化（壁を突き抜けて描画）
+        rlDisableDepthMask();     // 深度バッファを上書きしない
+
+        // 状態に応じた鮮やかなネオンカラー（通常: サイバーシアン / 無敵: ゴールド / 隠密: パープル）
+        Color silhouetteCol = Color{ 70, 200, 255, 180 };
+        if (player->undyingTimer > 0.0f) silhouetteCol = Color{ 255, 215, 0, 220 };
+        else if (player->isStealth) silhouetteCol = Color{ 170, 110, 255, 160 };
+
+        player->DrawSilhouette(silhouetteCol); // 壁の手前にシルエットを先行描画
+
+        rlDrawRenderBatchActive(); // シルエット描画を確定
+        rlEnableDepthMask();       // 深度書き込みを復元
+        rlEnableDepthTest();       // 深度テストを通常に復元
+
+        // 通常描画パス（壁より手前にある露出部分はフルカラー・通常モデルで上書きされる）
         player->Draw(debugMode);
+
         EndMode3D();
 
         if (state == STATE_DUNGEON && player) {

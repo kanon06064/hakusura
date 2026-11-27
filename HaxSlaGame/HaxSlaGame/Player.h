@@ -93,6 +93,7 @@ public:
 
     void Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, EffectManager& fx, bool stop);
     void Draw(bool debug);
+    void DrawSilhouette(Color col); // ★ X線シルエット描画用関数
 
     float TakeDamage(float rawDmg, int attackElem, Enemy* attacker, EffectManager& fx);
     void ApplyLifesteal(int damageDealt, EffectManager& fx);

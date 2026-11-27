@@ -307,13 +307,36 @@ void Dungeon::UpdateVisibility(Vector3 p, bool forceUpdate) {
 }
 
 // =============================================================================
-// ダンジョン描画（下り階段深く沈下・上り階段上昇・余分な外郭床ゼロ）
+// ダンジョン描画（床下突き抜けゼロ・床タイル接地オフセット補正）
 // =============================================================================
 void Dungeon::Draw(bool showExit) {
     bool hasWallModel = (DataManager::loadedModels.count("Dungeon_Wall") > 0);
     bool hasFloorModel = (DataManager::loadedModels.count("Dungeon_Floor") > 0);
 
     const float halfTile = TILE_SIZE * 0.5f; // 1.0f
+
+    // ★ 修正1: 壁のピボット（中心）を 0.92m に持ち上げることで、床下への突き抜けを完全消滅！
+    const float wallY = 0.92f;
+
+    // ★ 修正2: 壁を境界線から「床タイルの内側」へ 0.18m 寄せて配置（足場から外れて宙に浮くのを完全防止）
+    const float wallInset = 0.18f;
+
+    // ダンジョンごとのカラーティント
+    Color floorTintCol = Color{ 220, 225, 235, 255 };
+    Color wallTintCol = Color{ 230, 230, 235, 255 };
+
+    if (isHome) {
+        floorTintCol = Color{ 225, 235, 250, 255 };
+        wallTintCol = Color{ 235, 240, 250, 255 };
+    }
+    else if (currentDungeonId == 1) {
+        floorTintCol = Color{ 240, 200, 195, 255 };
+        wallTintCol = Color{ 245, 190, 180, 255 };
+    }
+    else if (currentDungeonId == 2) {
+        floorTintCol = Color{ 210, 190, 240, 255 };
+        wallTintCol = Color{ 215, 185, 245, 255 };
+    }
 
     for (int y = 0; y < currentHeight; y++) {
         for (int x = 0; x < currentWidth; x++) {
@@ -322,9 +345,7 @@ void Dungeon::Draw(bool showExit) {
             Vector3 pos = { (float)x * TILE_SIZE, 0.0f, (float)y * TILE_SIZE };
 
             // -----------------------------------------------------------------
-            // 1. 床板（Floor）の描画：
-            // 床マス（map == 0）にのみ敷く！
-            // ★ 下り階段（穴）のマスのみ床をくり抜き、上り階段の足元には床を敷く
+            // 1. 床板（Floor）の描画（床マス map == 0 のみに敷く）
             // -----------------------------------------------------------------
             if (map[x][y] == 0) {
                 bool drawFloor = true;
@@ -339,10 +360,7 @@ void Dungeon::Draw(bool showExit) {
 
                 if (drawFloor) {
                     if (hasFloorModel) {
-                        Color tintCol = Color{ 220, 225, 235, 255 };
-                        if (currentDungeonId == 1) tintCol = Color{ 235, 210, 205, 255 };
-                        else if (currentDungeonId == 2) tintCol = Color{ 210, 200, 235, 255 };
-                        DrawModel(DataManager::loadedModels["Dungeon_Floor"].model, pos, 1.0f, tintCol);
+                        DrawModel(DataManager::loadedModels["Dungeon_Floor"].model, pos, 1.0f, floorTintCol);
                     }
                     else {
                         Color floorCol = isHome ? DARKBLUE : (currentDungeonId == 1 ? MAROON : (currentDungeonId == 2 ? DARKPURPLE : DARKGREEN));
@@ -352,7 +370,7 @@ void Dungeon::Draw(bool showExit) {
             }
 
             // -----------------------------------------------------------------
-            // 2. 壁マス（map == 1）の描画：床との境界線に壁を配置
+            // 2. 壁マス（map == 1）の描画：床タイルの上にドッシリ接地させる
             // -----------------------------------------------------------------
             if (map[x][y] == 1) {
                 if (hasWallModel) {
@@ -361,21 +379,22 @@ void Dungeon::Draw(bool showExit) {
                     bool floorEast = (x + 1 < currentWidth && map[x + 1][y] == 0);   // 東（右、X+）
                     bool floorWest = (x - 1 >= 0 && map[x - 1][y] == 0);           // 西（左、X-）
 
+                    // 壁の位置を床タイルの内側方向へ寄せることで、床タイルの上にピッタリ接地！
                     if (floorSouth) {
-                        Vector3 wallPos = { pos.x, 0.0f, pos.z + halfTile };
-                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 0.0f, { 1.0f, 1.0f, 1.0f }, WHITE);
+                        Vector3 wallPos = { pos.x, wallY, pos.z + halfTile + wallInset };
+                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 0.0f, { 1.0f, 1.0f, 1.0f }, wallTintCol);
                     }
                     if (floorNorth) {
-                        Vector3 wallPos = { pos.x, 0.0f, pos.z - halfTile };
-                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 180.0f, { 1.0f, 1.0f, 1.0f }, WHITE);
+                        Vector3 wallPos = { pos.x, wallY, pos.z - halfTile - wallInset };
+                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 180.0f, { 1.0f, 1.0f, 1.0f }, wallTintCol);
                     }
                     if (floorEast) {
-                        Vector3 wallPos = { pos.x + halfTile, 0.0f, pos.z };
-                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 90.0f, { 1.0f, 1.0f, 1.0f }, WHITE);
+                        Vector3 wallPos = { pos.x + halfTile + wallInset, wallY, pos.z };
+                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 90.0f, { 1.0f, 1.0f, 1.0f }, wallTintCol);
                     }
                     if (floorWest) {
-                        Vector3 wallPos = { pos.x - halfTile, 0.0f, pos.z };
-                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 270.0f, { 1.0f, 1.0f, 1.0f }, WHITE);
+                        Vector3 wallPos = { pos.x - halfTile - wallInset, wallY, pos.z };
+                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 270.0f, { 1.0f, 1.0f, 1.0f }, wallTintCol);
                     }
                 }
                 else {
@@ -389,7 +408,7 @@ void Dungeon::Draw(bool showExit) {
     // 施設・階段・宝箱の描画
     // =========================================================================
 
-    // ★ 1. 下り階段（ダンジョン内）：最上段が床穴の縁と完全に一致するよう深く下げる（-0.55m）
+    // 1. 下り階段（ダンジョン内）：床穴の縁とツライチ（-0.55m）
     if (showExit && stairsDownPos.x != -999 && IsDiscovered(stairsDownPos.x, stairsDownPos.z)) {
         if (DataManager::loadedModels.count("Obj_StairsDown") > 0) {
             Vector3 sPos = stairsDownPos;
@@ -401,11 +420,11 @@ void Dungeon::Draw(bool showExit) {
         }
     }
 
-    // ★ 2. 上り階段（拠点へ帰還・上層へ戻る階段）：地上から上空へ登っていくよう Y軸をグッと上げる（+0.85m）
+    // 2. 上り階段（拠点へ帰還・上層へ戻る階段）：地上から上空へ登っていく高さ（+0.85m）
     if (stairsUpPos.x != -999 && IsDiscovered(stairsUpPos.x, stairsUpPos.z)) {
         if (DataManager::loadedModels.count("Obj_StairsDown") > 0) {
             Vector3 sPos = stairsUpPos;
-            sPos.y = 0.85f; // 床の上に階段全体がそびえ立つ高さ
+            sPos.y = 0.85f;
             DrawModelEx(DataManager::loadedModels["Obj_StairsDown"].model, sPos, { 0, 1, 0 }, 0.0f, { 1.0f, 1.0f, 1.0f }, Color{ 180, 220, 255, 255 });
         }
         else {
@@ -413,7 +432,7 @@ void Dungeon::Draw(bool showExit) {
         }
     }
 
-    // ★ 3. ホーム拠点の3つのダンジョン入口階段（下り階段）：穴の縁とツライチになるよう深く下げる（-0.55m）
+    // 3. ホーム拠点の3つのダンジョン入口階段（下り階段）：穴の縁とツライチ（-0.55m）
     if (isHome) {
         for (int i = 0; i < 3; i++) {
             if (dungeonEntrances[i].x != -999 && IsDiscovered(dungeonEntrances[i].x, dungeonEntrances[i].z)) {
@@ -423,7 +442,7 @@ void Dungeon::Draw(bool showExit) {
 
                 if (DataManager::loadedModels.count("Obj_StairsDown") > 0) {
                     Vector3 ePos = dungeonEntrances[i];
-                    ePos.y = -0.55f; // 最上段が穴のフチと完全にピタッと一致！
+                    ePos.y = -0.55f;
                     DrawModelEx(DataManager::loadedModels["Obj_StairsDown"].model, ePos, { 0, 1, 0 }, 0.0f, { 1.0f, 1.0f, 1.0f }, tint);
                 }
                 else {
