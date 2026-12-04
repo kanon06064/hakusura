@@ -307,21 +307,20 @@ void Dungeon::UpdateVisibility(Vector3 p, bool forceUpdate) {
 }
 
 // =============================================================================
-// ダンジョン描画（床下突き抜けゼロ・床タイル接地オフセット補正）
+// ダンジョン描画（逆L字コーナーの完全密着・階段深さ補正）
 // =============================================================================
 void Dungeon::Draw(bool showExit) {
     bool hasWallModel = (DataManager::loadedModels.count("Dungeon_Wall") > 0);
     bool hasFloorModel = (DataManager::loadedModels.count("Dungeon_Floor") > 0);
 
     const float halfTile = TILE_SIZE * 0.5f; // 1.0f
-
-    // ★ 修正1: 壁のピボット（中心）を 0.92m に持ち上げることで、床下への突き抜けを完全消滅！
     const float wallY = 0.92f;
 
-    // ★ 修正2: 壁を境界線から「床タイルの内側」へ 0.18m 寄せて配置（足場から外れて宙に浮くのを完全防止）
-    const float wallInset = 0.18f;
+    // ★ 修正: オフセット量を 0.15m に設定し、壁の長さを 1.15倍 に伸ばすことで、
+    // 角（L字・逆L字）で2枚の壁が隙間なくピッタリ噛み合う！
+    const float wallInset = 0.15f;
+    const Vector3 wallScale = { 1.15f, 1.0f, 1.0f };
 
-    // ダンジョンごとのカラーティント
     Color floorTintCol = Color{ 220, 225, 235, 255 };
     Color wallTintCol = Color{ 230, 230, 235, 255 };
 
@@ -344,9 +343,7 @@ void Dungeon::Draw(bool showExit) {
             if (map[x][y] == 2) continue;
             Vector3 pos = { (float)x * TILE_SIZE, 0.0f, (float)y * TILE_SIZE };
 
-            // -----------------------------------------------------------------
-            // 1. 床板（Floor）の描画（床マス map == 0 のみに敷く）
-            // -----------------------------------------------------------------
+            // 1. 床板（Floor）の描画
             if (map[x][y] == 0) {
                 bool drawFloor = true;
                 if (showExit && stairsDownPos.x != -999 && fabs(pos.x - stairsDownPos.x) < 0.1f && fabs(pos.z - stairsDownPos.z) < 0.1f) drawFloor = false;
@@ -369,9 +366,7 @@ void Dungeon::Draw(bool showExit) {
                 }
             }
 
-            // -----------------------------------------------------------------
-            // 2. 壁マス（map == 1）の描画：床タイルの上にドッシリ接地させる
-            // -----------------------------------------------------------------
+            // 2. 壁マス（map == 1）の描画：wallScaleで長さを伸ばして角の隙間を完全密着！
             if (map[x][y] == 1) {
                 if (hasWallModel) {
                     bool floorSouth = (y + 1 < currentHeight && map[x][y + 1] == 0); // 南（手前、Z+）
@@ -379,22 +374,21 @@ void Dungeon::Draw(bool showExit) {
                     bool floorEast = (x + 1 < currentWidth && map[x + 1][y] == 0);   // 東（右、X+）
                     bool floorWest = (x - 1 >= 0 && map[x - 1][y] == 0);           // 西（左、X-）
 
-                    // 壁の位置を床タイルの内側方向へ寄せることで、床タイルの上にピッタリ接地！
                     if (floorSouth) {
                         Vector3 wallPos = { pos.x, wallY, pos.z + halfTile + wallInset };
-                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 0.0f, { 1.0f, 1.0f, 1.0f }, wallTintCol);
+                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 0.0f, wallScale, wallTintCol);
                     }
                     if (floorNorth) {
                         Vector3 wallPos = { pos.x, wallY, pos.z - halfTile - wallInset };
-                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 180.0f, { 1.0f, 1.0f, 1.0f }, wallTintCol);
+                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 180.0f, wallScale, wallTintCol);
                     }
                     if (floorEast) {
                         Vector3 wallPos = { pos.x + halfTile + wallInset, wallY, pos.z };
-                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 90.0f, { 1.0f, 1.0f, 1.0f }, wallTintCol);
+                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 90.0f, wallScale, wallTintCol);
                     }
                     if (floorWest) {
                         Vector3 wallPos = { pos.x - halfTile - wallInset, wallY, pos.z };
-                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 270.0f, { 1.0f, 1.0f, 1.0f }, wallTintCol);
+                        DrawModelEx(DataManager::loadedModels["Dungeon_Wall"].model, wallPos, { 0, 1, 0 }, 270.0f, wallScale, wallTintCol);
                     }
                 }
                 else {
