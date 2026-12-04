@@ -1,6 +1,7 @@
 #include "Game.h"
 #include "DataManager.h"
 #include "AudioManager.h"
+#include "ResultScreen.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include <iostream>
@@ -55,7 +56,6 @@ Game::Game()
     for (const auto& mod : DataManager::modifiers) addString(mod.name);
     for (const auto& q : DataManager::quests) { addString(q.title); addString(q.description); }
 
-    // 全スキルの文字抽出
     for (const auto& sn : DataManager::masterSkills) {
         addString(sn.name);
         addString(sn.desc);
@@ -187,7 +187,6 @@ void Game::SaveCurrentSlot() {
     if (player) { DataManager::SaveGame(currentSlot, player, floor, currentDungeonId, unlockedDungeonId, maxFloors, storageItems, storageEquip, isPortfolioMode); AudioManager::PlaySE(SE_SAVE); }
 }
 
-// 敵・ボスの動的レベルスケーリング生成
 void Game::SpawnEnemies(int count) {
     if (state == STATE_HOME) return;
     enemies.clear();
@@ -288,7 +287,10 @@ void Game::Update() {
 
     AudioManager::Update();
 
-    bool stopPlayer = showMenu || showPrompt || showStorage || showReforgeMenu || showWarpMenu || showCraftMenu || showQuestMenu || state == STATE_TITLE;
+    float dt = GetFrameTime();
+    ResultScreen::Update(dt);
+
+    bool stopPlayer = showMenu || showPrompt || showStorage || showReforgeMenu || showWarpMenu || showCraftMenu || showQuestMenu || state == STATE_TITLE || ResultScreen::isShowing;
     if (UI::showDetail) stopPlayer = true;
 
     if (stopPlayer) { UI::UpdatePadNavigation(); }
@@ -311,7 +313,8 @@ void Game::Update() {
 
     if (cancelInput) {
         AudioManager::PlaySE(SE_CLICK);
-        if (UI::showDetail) UI::showDetail = false;
+        if (ResultScreen::isShowing) ResultScreen::Close();
+        else if (UI::showDetail) UI::showDetail = false;
         else if (UI::deleteConfirmSlot > 0) UI::deleteConfirmSlot = 0;
         else if (showPrompt) { showPrompt = false; sceneTimer = 1.0f; }
         else if (showMenu) showMenu = false;
@@ -325,7 +328,6 @@ void Game::Update() {
     if (state == STATE_TITLE) return;
     if (state == STATE_DEBUG_ROOM) { UpdateDebugRoom(); return; }
 
-    float dt = GetFrameTime();
     float gameDt = dt * fxManager.slowMotionFactor;
 
     if (state == STATE_GAMEOVER || state == STATE_GAMECLEAR) {
@@ -337,7 +339,7 @@ void Game::Update() {
 
     if (IsKeyPressed(KEY_F1)) debugMode = !debugMode;
     if (IsKeyPressed(KEY_TAB) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_MIDDLE_RIGHT)) {
-        if (!UI::showDetail) { showMenu = !showMenu; AudioManager::PlaySE(SE_CLICK); }
+        if (!UI::showDetail && !ResultScreen::isShowing) { showMenu = !showMenu; AudioManager::PlaySE(SE_CLICK); }
     }
     if (debugMode) { if (IsKeyPressed(KEY_N)) NextFloor(); if (IsKeyPressed(KEY_R)) ReturnHome(); }
 
@@ -422,6 +424,10 @@ void Game::Update() {
                 player->gold += enemies[i].data.gold;
                 player->UpdateHuntQuest(enemies[i].data.id);
 
+                // ★ リザルト用キル・ゴールド記録
+                ResultScreen::RecordKill(enemies[i].isBoss);
+                ResultScreen::RecordGold(enemies[i].data.gold);
+
                 if (enemies[i].isBoss) {
                     bossDefeated = true;
                     fxManager.TriggerBossDefeated();
@@ -442,14 +448,24 @@ void Game::Update() {
 
                     int maxF = (currentDungeonId == 0) ? 30 : (currentDungeonId == 1) ? 50 : 100;
                     if (isPortfolioMode) {
-                        if (floor == 3) { state = STATE_GAMECLEAR; AudioManager::PlayBGM(BGM_NONE); }
+                        if (floor == 3) {
+                            state = STATE_GAMECLEAR;
+                            AudioManager::PlayBGM(BGM_NONE);
+                            ResultScreen::FinishSession(floor, true);
+                        }
                     }
                     else if (floor == maxF) {
                         if (currentDungeonId == unlockedDungeonId && unlockedDungeonId < 2) {
                             unlockedDungeonId++; UI::AddSystemLog(T("LOG_NEXT_DUNGEON", "次のダンジョンが解放された！"), LIME);
                         }
-                        if (currentDungeonId == 2) { state = STATE_GAMECLEAR; AudioManager::PlayBGM(BGM_NONE); }
-                        else { UI::AddSystemLog(T("LOG_DUNGEON_CLEAR", "ダンジョンクリア！"), GOLD); }
+                        if (currentDungeonId == 2) {
+                            state = STATE_GAMECLEAR;
+                            AudioManager::PlayBGM(BGM_NONE);
+                            ResultScreen::FinishSession(floor, true);
+                        }
+                        else {
+                            UI::AddSystemLog(T("LOG_DUNGEON_CLEAR", "ダンジョンクリア！"), GOLD);
+                        }
                     }
                 }
 
@@ -536,6 +552,9 @@ void Game::Update() {
                         UI::AddSystemLog(TextFormat(T("LOG_ITEM_FOUND", "入手: %s").c_str(), Player::GetFullItemName(itemToPick).c_str()), Player::GetItemRarityColor(itemToPick));
                         fxManager.SpawnEffect(item.pos, { 0, 1, 0 }, FX_HIT, Player::GetItemRarityColor(itemToPick));
 
+                        // ★ リザルト用アイテム回収記録
+                        ResultScreen::RecordItem();
+
                         int tier = Player::GetItemTier(itemToPick);
                         if (tier >= 4) {
                             AudioManager::PlaySE(SE_SAVE);
@@ -553,7 +572,6 @@ void Game::Update() {
         auto dist2D = [](Vector3 a, Vector3 b) { return Vector2Distance({ a.x, a.z }, { b.x, b.z }); };
         bool clickAction = IsMouseButtonPressed(0) || IsGamepadButtonPressed(0, GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
 
-        // 素材採取スポットインタラクト
         if (state == STATE_DUNGEON && clickAction && player) {
             for (auto& spot : dungeon.gatherSpots) {
                 if (!spot.gathered) {
@@ -564,6 +582,8 @@ void Game::Update() {
                         ItemData mat = DataManager::GetItemConfigCopy(spot.materialItemId);
                         mat.count = spot.count;
                         player->AddToInventory(mat);
+
+                        ResultScreen::RecordItem();
 
                         fxManager.SpawnEffect(spot.pos, { 0, 1, 0 }, FX_SMASH, spot.color, 1.5f);
                         AudioManager::PlaySE(SE_SAVE);
@@ -640,6 +660,8 @@ void Game::ApplyDeathPenalty() {
 }
 
 void Game::NextFloor() {
+    bool wasHome = (state == STATE_HOME);
+
     if (isPortfolioMode) {
         floor++; state = STATE_DUNGEON; bossDefeated = false;
         if (floor == 1) { dungeon.Generate(false, 1, currentDungeonId, unlockedDungeonId); SpawnEnemies(15); }
@@ -656,6 +678,8 @@ void Game::NextFloor() {
         player->undyingUsed = false;
         player->undyingTimer = 0.0f;
         player->RecalculateStats();
+
+        if (wasHome) ResultScreen::StartSession(currentDungeonId, floor);
 
         AudioManager::PlayBGM(BGM_DUNGEON); return;
     }
@@ -676,6 +700,8 @@ void Game::NextFloor() {
     player->undyingUsed = false;
     player->undyingTimer = 0.0f;
     player->RecalculateStats();
+
+    if (wasHome) ResultScreen::StartSession(currentDungeonId, floor);
 
     SpawnEnemies(10 + floor);
     AudioManager::PlayBGM(BGM_DUNGEON);
@@ -728,6 +754,8 @@ void Game::WarpToFloor(int targetDungeon, int targetFloor) {
     player->undyingTimer = 0.0f;
     player->RecalculateStats();
 
+    ResultScreen::StartSession(currentDungeonId, floor);
+
     SpawnEnemies(10 + floor);
     showWarpMenu = false;
     AudioManager::PlayBGM(BGM_DUNGEON);
@@ -735,6 +763,9 @@ void Game::WarpToFloor(int targetDungeon, int targetFloor) {
 }
 
 void Game::ReturnHome() {
+    int finishedFloor = floor;
+    bool hadActiveSession = ResultScreen::isSessionActive;
+
     floor = 0; state = STATE_HOME; bossDefeated = false;
     dungeon.Generate(true, 0, currentDungeonId, unlockedDungeonId);
     Vector3 startPos = dungeon.GetStartPosition(); player->position = { startPos.x, 0.5f, startPos.z };
@@ -743,6 +774,11 @@ void Game::ReturnHome() {
     player->undyingUsed = false;
     player->undyingTimer = 0.0f;
     player->RecalculateStats();
+
+    // ★ ダンジョンから帰還した瞬間にリザルト画面を起動
+    if (hadActiveSession && finishedFloor > 0) {
+        ResultScreen::FinishSession(finishedFloor, bossDefeated);
+    }
 
     AudioManager::PlayBGM(BGM_HOME);
     AudioManager::PlaySE(SE_STAIRS);

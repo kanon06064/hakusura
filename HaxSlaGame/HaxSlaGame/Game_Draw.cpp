@@ -1,6 +1,7 @@
 ﻿#include "Game.h"
 #include "DataManager.h"
 #include "AudioManager.h"
+#include "ResultScreen.h"
 #include "raymath.h"
 #include "rlgl.h"
 #include "imgui.h"
@@ -117,6 +118,7 @@ void Game::Draw() {
             }
             rlPopMatrix();
 
+            // 光の柱（Loot Beam）
             if (item.data.type == "EQUIP" || item.data.type == "ARMOR" || tier >= 3) {
                 float time = (float)GetTime();
                 float pulse = (sinf(time * 4.0f) * 0.5f + 0.5f);
@@ -147,25 +149,22 @@ void Game::Draw() {
             }
         }
 
-        // =====================================================================
-        // ★ 案B: X線自機シルエット描画（手前壁の遮蔽透過パス）
-        // =====================================================================
-        rlDrawRenderBatchActive(); // 現在の描画バッファを確定
-        rlDisableDepthTest();     // 深度テストを一時無効化（壁を突き抜けて描画）
-        rlDisableDepthMask();     // 深度バッファを上書きしない
+        // X線自機シルエット描画（手前壁の遮蔽透過パス）
+        rlDrawRenderBatchActive();
+        rlDisableDepthTest();
+        rlDisableDepthMask();
 
-        // 状態に応じた鮮やかなネオンカラー（通常: サイバーシアン / 無敵: ゴールド / 隠密: パープル）
         Color silhouetteCol = Color{ 70, 200, 255, 180 };
         if (player->undyingTimer > 0.0f) silhouetteCol = Color{ 255, 215, 0, 220 };
         else if (player->isStealth) silhouetteCol = Color{ 170, 110, 255, 160 };
 
-        player->DrawSilhouette(silhouetteCol); // 壁の手前にシルエットを先行描画
+        player->DrawSilhouette(silhouetteCol);
 
-        rlDrawRenderBatchActive(); // シルエット描画を確定
-        rlEnableDepthMask();       // 深度書き込みを復元
-        rlEnableDepthTest();       // 深度テストを通常に復元
+        rlDrawRenderBatchActive();
+        rlEnableDepthMask();
+        rlEnableDepthTest();
 
-        // 通常描画パス（壁より手前にある露出部分はフルカラー・通常モデルで上書きされる）
+        // 通常描画パス
         player->Draw(debugMode);
 
         EndMode3D();
@@ -284,6 +283,11 @@ void Game::Draw() {
                 sceneTimer = 2.0f;
             }
             else if (res == 2) { showPrompt = false; sceneTimer = 1.0f; }
+        }
+
+        // ★ 最前面にリザルト画面を描画
+        if (ResultScreen::isShowing) {
+            ResultScreen::Draw(font);
         }
     }
 

@@ -6,6 +6,7 @@
 #include "Enemy.h"
 #include "EffectManager.h"
 #include "UI.h"
+#include "ResultScreen.h"
 #include <vector>
 
 #include "imgui.h"

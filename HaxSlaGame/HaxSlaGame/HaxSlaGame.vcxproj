@@ -152,6 +152,7 @@
     <ClCompile Include="imgui\rlImGui.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="Player.cpp" />
+    <ClCompile Include="ResultScreen.cpp" />
     <ClCompile Include="StatusEffect.cpp" />
     <ClCompile Include="UI_Facilities.cpp" />
     <ClCompile Include="UI_Main.cpp" />
@@ -175,6 +176,7 @@
     <ClInclude Include="imgui\imstb_truetype.h" />
     <ClInclude Include="imgui\rlImGui.h" />
     <ClInclude Include="Player.h" />
+    <ClInclude Include="ResultScreen.h" />
     <ClInclude Include="StatusEffect.h" />
     <ClInclude Include="UI.h" />
   </ItemGroup>

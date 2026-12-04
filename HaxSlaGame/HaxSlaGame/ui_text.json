@@ -294,5 +294,15 @@
   "LOG_PLAYER_ROT": "【溶解】防具が腐蝕し防御力が低下した！",
   "LOG_PLAYER_CHILL": "【凍傷】足元が凍りつき移動速度が低下した！",
   "LOG_PLAYER_CURSE": "【衰弱】深淵の呪いで攻撃力が低下した！",
-  "LOG_STATUS_IMMUNE": "★ 耐性モディファイアで状態異常を無効化した！ ★"
+  "LOG_STATUS_IMMUNE": "★ 耐性モディファイアで状態異常を無効化した！ ★",
+  "RESULT_TITLE_CLEAR": "ダンジョン踏破完了！",
+  "RESULT_TITLE_RETURN": "探索戦績レポート",
+  "RESULT_FLOORS": "踏破階層",
+  "RESULT_TIME": "探索時間",
+  "RESULT_KILLS": "討伐エネミー数",
+  "RESULT_MAX_DMG": "最大瞬間ダメージ",
+  "RESULT_GOLD": "獲得ゴールド",
+  "RESULT_ITEMS": "獲得アイテム",
+  "RESULT_RANK": "評価ランク",
+  "RESULT_CLOSE": "拠点へ戻る (決定)"
 }
