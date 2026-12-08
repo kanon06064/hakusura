@@ -304,5 +304,6 @@
   "RESULT_GOLD": "獲得ゴールド",
   "RESULT_ITEMS": "獲得アイテム",
   "RESULT_RANK": "評価ランク",
-  "RESULT_CLOSE": "拠点へ戻る (決定)"
+  "RESULT_CLOSE": "拠点へ戻る (決定)",
+  "LOG_HEAL_FULL": "生命の泉でHPが完全に回復した！"
 }

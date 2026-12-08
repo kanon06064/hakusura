@@ -21,8 +21,8 @@ void Game::DrawDebugRoom() {
     for (auto& e : enemies) e.Draw(true, camera, font, camera.position);
     EndMode3D();
 
-    DrawTextEx(font, T("DEBUG_ROOM_TITLE", "デバッグルーム (TAB/ESCで戻る)").c_str(), { 20, 20 }, 20, 1, WHITE);
-    DrawTextEx(font, T("DEBUG_CAM_INFO", "WASD + マウスでカメラ移動").c_str(), { 20, 50 }, 20, 1, LIGHTGRAY);
+    DrawTextEx(font, T("DEBUG_ROOM_TITLE", "Debug Room (TAB/ESC to return)").c_str(), { 20, 20 }, 20, 1, WHITE);
+    DrawTextEx(font, T("DEBUG_CAM_INFO", "WASD + Mouse to move camera").c_str(), { 20, 50 }, 20, 1, LIGHTGRAY);
 
     for (auto& e : enemies) {
         Vector2 screenPos = GetWorldToScreen(e.position, camera);
@@ -59,17 +59,23 @@ void Game::Draw() {
     else if (state == STATE_GAMEOVER) {
         ClearBackground(BLACK);
         DrawTextEx(font, T("DEATH_TITLE", "YOU DIED").c_str(), { (float)screenWidth / 2 - 100, (float)screenHeight / 2 - 50 }, 60, 2, RED);
-        DrawTextEx(font, T("DEATH_DESC", "素材と消耗品を失って帰還します...").c_str(), { (float)screenWidth / 2 - 180, (float)screenHeight / 2 + 30 }, 24, 1, WHITE);
-        DrawTextEx(font, T("CLICK_TO_CONT", "クリックして続行").c_str(), { (float)screenWidth / 2 - 80, (float)screenHeight / 2 + 80 }, 20, 1, LIGHTGRAY);
+        DrawTextEx(font, T("DEATH_DESC", "Lost items and returning home...").c_str(), { (float)screenWidth / 2 - 180, (float)screenHeight / 2 + 30 }, 24, 1, WHITE);
+        DrawTextEx(font, T("CLICK_TO_CONT", "Click to Continue").c_str(), { (float)screenWidth / 2 - 80, (float)screenHeight / 2 + 80 }, 20, 1, LIGHTGRAY);
     }
     else if (state == STATE_GAMECLEAR) {
         ClearBackground(RAYWHITE);
         DrawTextEx(font, T("CLEAR_TITLE", "GAME CLEAR!!").c_str(), { (float)screenWidth / 2 - 150, (float)screenHeight / 2 - 60 }, 60, 2, GOLD);
-        DrawTextEx(font, T("CLEAR_DESC", "魔王を討伐しました！").c_str(), { (float)screenWidth / 2 - 120, (float)screenHeight / 2 + 20 }, 24, 1, BLACK);
-        DrawTextEx(font, T("CLICK_TO_RETURN", "クリックして拠点へ戻る").c_str(), { (float)screenWidth / 2 - 100, (float)screenHeight / 2 + 70 }, 20, 1, DARKGRAY);
+        DrawTextEx(font, T("CLEAR_DESC", "Demon Lord Defeated!").c_str(), { (float)screenWidth / 2 - 120, (float)screenHeight / 2 + 20 }, 24, 1, BLACK);
+        DrawTextEx(font, T("CLICK_TO_RETURN", "Click to Return Home").c_str(), { (float)screenWidth / 2 - 100, (float)screenHeight / 2 + 70 }, 20, 1, DARKGRAY);
     }
     else {
-        ClearBackground(BLACK);
+        // ★ 距離フォグのパラメータをカメラ＆ダンジョンに合わせて更新
+        DataManager::UpdateDungeonFog(camera, currentDungeonId, (state == STATE_HOME));
+
+        // ★ 背景色をフォグの色と完全一致させて、奥の宇宙感を解消！
+        Color bgFogColor = DataManager::GetDungeonFogColor(currentDungeonId, (state == STATE_HOME));
+        ClearBackground(bgFogColor);
+
         BeginMode3D(camera);
 
         bool isBossFloor = (!isPortfolioMode && floor > 0 && floor % 10 == 0) || (isPortfolioMode && (floor == 2 || floor == 3));
@@ -118,7 +124,6 @@ void Game::Draw() {
             }
             rlPopMatrix();
 
-            // 光の柱（Loot Beam）
             if (item.data.type == "EQUIP" || item.data.type == "ARMOR" || tier >= 3) {
                 float time = (float)GetTime();
                 float pulse = (sinf(time * 4.0f) * 0.5f + 0.5f);
@@ -164,7 +169,6 @@ void Game::Draw() {
         rlEnableDepthMask();
         rlEnableDepthTest();
 
-        // 通常描画パス
         player->Draw(debugMode);
 
         EndMode3D();
@@ -178,7 +182,7 @@ void Game::Draw() {
                 if (dist < 2.2f) {
                     Vector2 sPos = GetWorldToScreen(Vector3Add(spot.pos, { 0, 1.2f, 0 }), camera);
                     if (sPos.x > 0 && sPos.y > 0) {
-                        std::string gTxt = T("GATHER_PROMPT", "素材を採取する");
+                        std::string gTxt = T("GATHER_PROMPT", "Gather");
                         Vector2 gSize = MeasureTextEx(font, gTxt.c_str(), 18, 1);
                         DrawRectangle(sPos.x - gSize.x / 2 - 8, sPos.y - 4, gSize.x + 16, 26, Fade(BLACK, 0.75f));
                         DrawRectangleLines(sPos.x - gSize.x / 2 - 8, sPos.y - 4, gSize.x + 16, 26, spot.color);
@@ -229,7 +233,7 @@ void Game::Draw() {
 
             if (menuEvent == 1) {
                 SaveCurrentSlot();
-                UI::AddSystemLog(T("LOG_GAME_SAVED", "ゲームをセーブしました！"), GREEN);
+                UI::AddSystemLog(T("LOG_GAME_SAVED", "GAME SAVED!"), GREEN);
             }
             else if (menuEvent == 2) {
                 state = STATE_TITLE;
@@ -285,7 +289,6 @@ void Game::Draw() {
             else if (res == 2) { showPrompt = false; sceneTimer = 1.0f; }
         }
 
-        // ★ 最前面にリザルト画面を描画
         if (ResultScreen::isShowing) {
             ResultScreen::Draw(font);
         }

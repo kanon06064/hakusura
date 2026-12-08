@@ -6,7 +6,6 @@
 
 class Player;
 
-// 3Dモデルとそのテクスチャ、アニメーション、事前解決されたボーンインデックス
 struct GameModel {
     Model model;
     Texture2D texture;
@@ -14,7 +13,6 @@ struct GameModel {
     int animCount = 0;
     bool loaded = false;
 
-    // 高速化・アタッチ用ボーンインデックス
     int weaponBoneIndex = -1;
     int handBoneIndex = -1;
 };
@@ -31,7 +29,7 @@ public:
     static std::unordered_map<std::string, GameModel> loadedModels;
 
     static Model batModel;
-    static Texture2D batTexture;
+    Texture2D static batTexture;
     static ModelAnimation* batAnims;
     static int batAnimCount;
     static bool isBatModelLoaded;
@@ -46,6 +44,10 @@ public:
 
     static void LoadAllData();
     static void UnloadAllData();
+
+    // ★ 距離フォグ（カメラ座標とダンジョン別フォグカラー）の毎フレーム更新
+    static void UpdateDungeonFog(Camera3D cam, int dungeonId, bool isHome);
+    static Color GetDungeonFogColor(int dungeonId, bool isHome);
 
     static EnemyData GetRandomEnemyForFloor(int floor, int dungeonId);
     static EnemyData GetBossEnemy(int floor, int dungeonId);

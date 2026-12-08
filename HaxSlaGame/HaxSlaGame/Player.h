@@ -7,6 +7,17 @@
 #include <vector>
 #include <string>
 
+// ダッシュ時の残影（残像）データ構造体
+struct PlayerGhost {
+    Vector3 position;
+    float rotation;
+    int animIndex;
+    int frame;
+    float life;
+    float maxLife;
+    Color color;
+};
+
 class Player {
 public:
     Vector3 position, lastAimDir;
@@ -64,6 +75,10 @@ public:
     float smashChargeMax;
     Vector3 smashChargeDir;
 
+    // ★ 残像管理用
+    std::vector<PlayerGhost> ghosts;
+    float ghostSpawnTimer;
+
     float smashCooldownTimer;
     float stealthTimer, stealthCooldownTimer;
     float kongoTimer, kongoCooldownTimer;
@@ -93,7 +108,7 @@ public:
 
     void Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, EffectManager& fx, bool stop);
     void Draw(bool debug);
-    void DrawSilhouette(Color col); // ★ X線シルエット描画用関数
+    void DrawSilhouette(Color col);
 
     float TakeDamage(float rawDmg, int attackElem, Enemy* attacker, EffectManager& fx);
     void ApplyLifesteal(int damageDealt, EffectManager& fx);

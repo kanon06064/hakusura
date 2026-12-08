@@ -136,7 +136,7 @@ void Game::StartPortfolioMode() {
 
     unlockedDungeonId = 2; maxFloors = { 30, 50, 100 };
     SaveCurrentSlot();
-    logs.insert(logs.begin(), { T("LOG_RUSH_START", "3層ラッシュモード開始！"), 5.0f, ORANGE });
+    logs.insert(logs.begin(), { T("LOG_RUSH_START", "RUSH MODE STARTED!"), 5.0f, ORANGE });
 }
 
 void Game::InitDebugRoom() {
@@ -424,7 +424,6 @@ void Game::Update() {
                 player->gold += enemies[i].data.gold;
                 player->UpdateHuntQuest(enemies[i].data.id);
 
-                // ★ リザルト用キル・ゴールド記録
                 ResultScreen::RecordKill(enemies[i].isBoss);
                 ResultScreen::RecordGold(enemies[i].data.gold);
 
@@ -549,10 +548,9 @@ void Game::Update() {
                 if (dist < 0.7f) {
                     ItemData itemToPick = item.data;
                     if (player->AddToInventory(itemToPick)) {
-                        UI::AddSystemLog(TextFormat(T("LOG_ITEM_FOUND", "入手: %s").c_str(), Player::GetFullItemName(itemToPick).c_str()), Player::GetItemRarityColor(itemToPick));
+                        UI::AddSystemLog(TextFormat(T("LOG_ITEM_FOUND", "Found: %s").c_str(), Player::GetFullItemName(itemToPick).c_str()), Player::GetItemRarityColor(itemToPick));
                         fxManager.SpawnEffect(item.pos, { 0, 1, 0 }, FX_HIT, Player::GetItemRarityColor(itemToPick));
 
-                        // ★ リザルト用アイテム回収記録
                         ResultScreen::RecordItem();
 
                         int tier = Player::GetItemTier(itemToPick);
@@ -588,7 +586,7 @@ void Game::Update() {
                         fxManager.SpawnEffect(spot.pos, { 0, 1, 0 }, FX_SMASH, spot.color, 1.5f);
                         AudioManager::PlaySE(SE_SAVE);
 
-                        std::string gFmt = T("LOG_GATHER", "採取成功！ %s x%d を入手！");
+                        std::string gFmt = T("LOG_GATHER", "Gathered: %s x%d!");
                         UI::AddSystemLog(TextFormat(gFmt.c_str(), mat.name.c_str(), spot.count), spot.color);
                         break;
                     }
@@ -626,8 +624,17 @@ void Game::Update() {
             }
         }
 
-        if (dungeon.healStationPos.x != -999 && dist2D(player->position, dungeon.healStationPos) < 2.0f) {
-            if (player->hp < player->maxHp) { player->hp += 50.0f * dt; if (player->hp > player->maxHp) player->hp = player->maxHp; if (GetRandomValue(0, 10) < 2) fxManager.SpawnEffect(Vector3Add(player->position, { 0,1,0 }), { 0,1,0 }, FX_HIT, GREEN); }
+        // =====================================================================
+        // ★ 回復部屋（回復の泉）: 触れた瞬間に即時全回復！
+        // =====================================================================
+        if (dungeon.healStationPos.x != -999 && dist2D(player->position, dungeon.healStationPos) < 2.2f) {
+            if (player->hp < player->maxHp) {
+                player->hp = player->maxHp;
+                AudioManager::PlaySE(SE_HEAL);
+                fxManager.SpawnEffect(Vector3Add(player->position, { 0, 0.8f, 0 }), { 0, 1, 0 }, FX_HIT, GREEN, 2.5f);
+                fxManager.SpawnDamageText(Vector3Add(player->position, { 0, 0.5f, 0 }), 999);
+                UI::AddSystemLog(T("LOG_HEAL_FULL", "Fountain of Life: HP fully restored!"), GREEN);
+            }
         }
 
         if (state == STATE_HOME) {
@@ -648,13 +655,13 @@ void Game::ApplyDeathPenalty() {
     }
     if (state == STATE_GAMEOVER) {
         player->inventoryItems.clear(); logs.clear();
-        UI::AddSystemLog(T("LOG_RETURN_HOME", "拠点に帰還しました。"), WHITE);
-        UI::AddSystemLog(T("LOG_LOST_MATS", "素材を失いました。"), RED);
+        UI::AddSystemLog(T("LOG_RETURN_HOME", "Returned to home..."), WHITE);
+        UI::AddSystemLog(T("LOG_LOST_MATS", "Lost materials."), RED);
     }
     else {
         logs.clear();
-        UI::AddSystemLog(T("LOG_CONGRATS", "おめでとうございます！"), GOLD);
-        UI::AddSystemLog(T("LOG_RETURN_HOME", "拠点に帰還しました。"), WHITE);
+        UI::AddSystemLog(T("LOG_CONGRATS", "CONGRATULATIONS!"), GOLD);
+        UI::AddSystemLog(T("LOG_RETURN_HOME", "Returned to home."), WHITE);
     }
     player->hp = player->maxHp; ReturnHome();
 }
@@ -775,7 +782,6 @@ void Game::ReturnHome() {
     player->undyingTimer = 0.0f;
     player->RecalculateStats();
 
-    // ★ ダンジョンから帰還した瞬間にリザルト画面を起動
     if (hadActiveSession && finishedFloor > 0) {
         ResultScreen::FinishSession(finishedFloor, bossDefeated);
     }

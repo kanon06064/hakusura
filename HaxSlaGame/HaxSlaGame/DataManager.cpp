@@ -32,9 +32,13 @@ Texture2D DataManager::titleBg = { 0 };
 Model DataManager::fallbackWeaponModel = { 0 };
 KeyConfig DataManager::keyConfig;
 
-// 自然な立体感（光と影）を生み出す内蔵ライトシェーダー
+// ★ 距離フォグ対応の内蔵シェーダー
 static Shader dungeonShader = { 0 };
 static bool isShaderLoaded = false;
+static int viewPosLoc = -1;
+static int fogColorLoc = -1;
+static int fogNearLoc = -1;
+static int fogFarLoc = -1;
 
 static std::string FindRes(const std::string& name, const std::string& ext, const std::string& subDir) {
     std::string path1 = "resources/" + subDir + "/" + name + ext;
@@ -93,10 +97,9 @@ void DataManager::CacheBoneIndices(GameModel& gm) {
     }
 }
 
-// モデルに光と影（ライティングシェーダー）を割り当てる関数
+// ★ 距離フォグ＋平行光源ライティングを適用する関数
 static void ApplyLightingToModel(Model& model) {
     if (!isShaderLoaded) {
-        // 斜め上から照らす太陽光シェーダー（GLSL）
         const char* vs =
             "#version 330\n"
             "in vec3 vertexPosition;\n"
@@ -106,12 +109,14 @@ static void ApplyLightingToModel(Model& model) {
             "out vec2 fragTexCoord;\n"
             "out vec4 fragColor;\n"
             "out vec3 fragNormal;\n"
+            "out vec3 fragPosition;\n"
             "uniform mat4 mvp;\n"
             "uniform mat4 matModel;\n"
             "void main() {\n"
             "    fragTexCoord = vertexTexCoord;\n"
             "    fragColor = vertexColor;\n"
             "    fragNormal = normalize(vec3(matModel * vec4(vertexNormal, 0.0)));\n"
+            "    fragPosition = vec3(matModel * vec4(vertexPosition, 1.0));\n"
             "    gl_Position = mvp * vec4(vertexPosition, 1.0);\n"
             "}\n";
 
@@ -120,25 +125,64 @@ static void ApplyLightingToModel(Model& model) {
             "in vec2 fragTexCoord;\n"
             "in vec4 fragColor;\n"
             "in vec3 fragNormal;\n"
+            "in vec3 fragPosition;\n"
             "out vec4 finalColor;\n"
             "uniform sampler2D texture0;\n"
             "uniform vec4 colDiffuse;\n"
+            "uniform vec3 viewPos;\n"
+            "uniform vec3 fogColor;\n"
+            "uniform float fogNear;\n"
+            "uniform float fogFar;\n"
             "void main() {\n"
             "    vec4 baseCol = colDiffuse * fragColor;\n"
-            "    vec3 lightDir = normalize(vec3(0.5, 1.0, 0.4));\n" // 斜め上からの光
+            "    vec3 lightDir = normalize(vec3(0.5, 1.0, 0.4));\n"
             "    float diff = max(dot(fragNormal, lightDir), 0.0);\n"
-            "    float ambient = 0.45;\n" // 最低限の環境光（暗くなりすぎ防止）
+            "    float ambient = 0.45;\n"
             "    float light = ambient + diff * 0.65;\n"
-            "    finalColor = vec4(baseCol.rgb * light, baseCol.a);\n"
+            "    vec3 litColor = baseCol.rgb * light;\n"
+            // 距離フォグ計算（奥に向かってフォグカラーへ自然に減衰）
+            "    float dist = length(viewPos - fragPosition);\n"
+            "    float fogFactor = clamp((dist - fogNear) / (fogFar - fogNear), 0.0, 1.0);\n"
+            "    finalColor = vec4(mix(litColor, fogColor, fogFactor), baseCol.a);\n"
             "}\n";
 
         dungeonShader = LoadShaderFromMemory(vs, fs);
+        viewPosLoc = GetShaderLocation(dungeonShader, "viewPos");
+        fogColorLoc = GetShaderLocation(dungeonShader, "fogColor");
+        fogNearLoc = GetShaderLocation(dungeonShader, "fogNear");
+        fogFarLoc = GetShaderLocation(dungeonShader, "fogFar");
         isShaderLoaded = true;
     }
 
     for (int m = 0; m < model.materialCount; m++) {
         model.materials[m].shader = dungeonShader;
     }
+}
+
+Color DataManager::GetDungeonFogColor(int dungeonId, bool isHome) {
+    if (isHome) return Color{ 8, 12, 22, 255 }; // 拠点：深い夜の青黒
+    if (dungeonId == 1) return Color{ 24, 8, 8, 255 }; // 灼熱：溶岩の暗赤
+    if (dungeonId == 2) return Color{ 16, 6, 26, 255 }; // 深淵：妖艶な暗紫
+    return Color{ 10, 14, 18, 255 }; // 通常ダンジョン：暗黒スレート
+}
+
+void DataManager::UpdateDungeonFog(Camera3D cam, int dungeonId, bool isHome) {
+    if (!isShaderLoaded) return;
+
+    // カメラ位置の更新
+    float cPos[3] = { cam.position.x, cam.position.y, cam.position.z };
+    SetShaderValue(dungeonShader, viewPosLoc, cPos, SHADER_UNIFORM_VEC3);
+
+    // フォグカラーの更新
+    Color fc = GetDungeonFogColor(dungeonId, isHome);
+    float fCol[3] = { (float)fc.r / 255.0f, (float)fc.g / 255.0f, (float)fc.b / 255.0f };
+    SetShaderValue(dungeonShader, fogColorLoc, fCol, SHADER_UNIFORM_VEC3);
+
+    // フォグの開始距離と最大濃度距離（手前15mから始まり、35mで完全に霞む）
+    float fNear = 16.0f;
+    float fFar = 36.0f;
+    SetShaderValue(dungeonShader, fogNearLoc, &fNear, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(dungeonShader, fogFarLoc, &fFar, SHADER_UNIFORM_FLOAT);
 }
 
 void DataManager::LoadConfig() {
@@ -347,7 +391,6 @@ void DataManager::LoadAllData() {
     }
     catch (const std::exception& e) { std::cerr << "JSON Load Error: " << e.what() << std::endl; }
 
-    // 敵モデルのロード
     for (const auto& enemy : allEnemyData) {
         std::string name = enemy.modelName;
         if (!name.empty() && loadedModels.count(name) == 0) {
@@ -402,7 +445,7 @@ void DataManager::LoadAllData() {
         }
     }
 
-    // 環境モデル（ダンジョン床・壁・宝箱・階段など）のロード
+    // 環境モデル（ダンジョン床・壁・宝箱など）のロード
     std::vector<std::string> envModels = {
         "Obj_Storage", "Obj_Reforge", "Obj_Craft", "Obj_Portal", "Obj_StairsDown", "Obj_StairsUp", "Obj_Heal", "Obj_QuestBoard", "Player",
         "Wpn_Sword", "Wpn_Spear", "Wpn_Axe", "Wpn_Wand",
@@ -420,7 +463,6 @@ void DataManager::LoadAllData() {
             GameModel gm;
             gm.model = LoadModel(usePath.c_str());
 
-            // 専用テクスチャがある場合のみバインド
             std::string specificTex = FindRes(mName + "_Albedo", ".png", "Texture");
             if (FileExists(specificTex.c_str())) {
                 gm.texture = LoadTexture(specificTex.c_str());
@@ -430,7 +472,6 @@ void DataManager::LoadAllData() {
                 }
             }
             else if (mName == "Player" || mName.find("Wpn_") != std::string::npos) {
-                // プレイヤーや武器のみ共通Albedoを適用
                 std::string fallbackTex = FindRes("Albedo", ".png", "Texture");
                 if (FileExists(fallbackTex.c_str())) {
                     gm.texture = LoadTexture(fallbackTex.c_str());
@@ -441,7 +482,7 @@ void DataManager::LoadAllData() {
                 }
             }
             else {
-                // ダンジョンモデルや宝箱は、自然なマテリアル色を設定して陰影を適用
+                // ダンジョンモデルや宝箱に距離フォグ＋ライティングシェーダーを適用
                 ApplyLightingToModel(gm.model);
             }
 
@@ -468,7 +509,6 @@ void DataManager::LoadAllData() {
                 GameModel gm;
                 gm.model = LoadModel(wObj.c_str());
 
-                // ★ 修正: アイテムに専用テクスチャがない場合は Albedo.png を勝手に貼らず、OBJ本来のMTL色＋陰影を適用！
                 std::string wTex = FindRes(mKey + "_Albedo", ".png", "Texture");
                 if (FileExists(wTex.c_str())) {
                     gm.texture = LoadTexture(wTex.c_str());

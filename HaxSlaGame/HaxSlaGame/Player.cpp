@@ -70,6 +70,7 @@ expToNext(100), skillPoints(0), gold(0)
 
 	dashTimer = 0.0f;
 	dashCooldownTimer = 0.0f;
+	ghostSpawnTimer = 0.0f;
 	stealthTimer = 0.0f;
 	kongoTimer = 0.0f;
 	zoukyouTimer = 0.0f;
@@ -1040,6 +1041,51 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 		RecalculateStats();
 	}
 
+	// =========================================================================
+	// ★ 残像（Ghost Trail）の更新と生成
+	// =========================================================================
+	for (int i = (int)ghosts.size() - 1; i >= 0; i--) {
+		ghosts[i].life -= dt;
+		if (ghosts[i].life <= 0.0f) {
+			ghosts.erase(ghosts.begin() + i);
+		}
+	}
+
+	// ダッシュ中に 0.05秒間隔で残像スナップショットを生成
+	if (dashTimer > 0.0f) {
+		ghostSpawnTimer -= dt;
+		if (ghostSpawnTimer <= 0.0f) {
+			ghostSpawnTimer = 0.05f;
+
+			int f = 0;
+			if (DataManager::loadedModels.count("Player") > 0) {
+				GameModel& gm = DataManager::loadedModels["Player"];
+				if (gm.animCount > currentAnimIndex && gm.anims != nullptr) {
+					ModelAnimation anim = gm.anims[currentAnimIndex];
+					f = (currentAnimIndex <= 3) ? (int)fminf(animTime, (float)anim.frameCount - 1) : (int)fmodf(animTime, (float)anim.frameCount);
+				}
+			}
+
+			PlayerGhost g;
+			g.position = position;
+			g.rotation = modelRotation;
+			g.animIndex = currentAnimIndex;
+			g.frame = f;
+			g.life = 0.28f;
+			g.maxLife = 0.28f;
+
+			// 状態に応じたカラー
+			g.color = Color{ 70, 190, 255, 190 }; // 通常: 鮮やかなサイバーブルー
+			if (undyingTimer > 0.0f) g.color = Color{ 255, 215, 0, 210 };      // 無敵: ゴールド
+			else if (isStealth) g.color = Color{ 170, 100, 255, 170 };          // 隠密: パープル
+
+			ghosts.push_back(g);
+		}
+	}
+	else {
+		ghostSpawnTimer = 0.0f;
+	}
+
 	if (isChargingSmash) {
 		smashChargeTimer -= dt;
 		smashChargeDir = lastAimDir;
@@ -1190,23 +1236,84 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 }
 
 // =============================================================================
-// 通常描画
+// 通常描画（残像ゴースト描画を内包）
 // =============================================================================
 void Player::Draw(bool debug) {
 	if (DataManager::loadedModels.count("Player") == 0) return;
 	GameModel& gm = DataManager::loadedModels["Player"];
 	if (gm.animCount <= currentAnimIndex) return;
 
+	float scale = 0.01f;
+	float yOffset = -0.4f;
+
+	// 武器モデルの特定用キー
+	int equipId = equippedData[activeSlot].id;
+	std::string baseKey = (currentWeapon == SWORD) ? "Wpn_Sword" : (currentWeapon == AXE ? "Wpn_Axe" : (currentWeapon == WAND ? "Wpn_Wand" : "Wpn_Spear"));
+	std::string finalKey = baseKey;
+	std::string customName = equippedData[activeSlot].modelName;
+	if (!customName.empty() && DataManager::loadedModels.count(customName) > 0) {
+		finalKey = customName;
+	}
+	else {
+		if (equipId >= 400 && equipId < 500) { if (DataManager::loadedModels.count(baseKey + "_Legend")) finalKey = baseKey + "_Legend"; }
+		if (DataManager::loadedModels.count("Wpn_" + std::to_string(equipId))) finalKey = "Wpn_" + std::to_string(equipId);
+	}
+
+	// =========================================================================
+	// ★ 1. 過去の残像（ゴーストトレイル）の半透明描画
+	// =========================================================================
+	for (const auto& g : ghosts) {
+		float ratio = g.life / g.maxLife; // 1.0 -> 0.0
+		Color gCol = Fade(g.color, ratio * 0.70f);
+
+		if (gm.animCount > g.animIndex && gm.anims != nullptr) {
+			ModelAnimation gAnim = gm.anims[g.animIndex];
+			UpdateModelAnimation(gm.model, gAnim, g.frame);
+
+			Vector3 gDrawPos = { g.position.x, g.position.y + yOffset, g.position.z };
+			gm.model.transform = MatrixMultiply(MatrixRotateX(-90 * DEG2RAD), MatrixRotateY(g.rotation * DEG2RAD));
+
+			// 残像本体を描画
+			DrawModel(gm.model, gDrawPos, scale, gCol);
+
+			// 残像の武器も同じポーズで描画
+			if (currentWeapon != NONE && !isDead && gm.handBoneIndex != -1) {
+				Matrix boneMat = GetPlayerBoneGlobalMatrix(gm.model, gAnim, g.frame, gm.handBoneIndex);
+				Matrix playerWorld = MatrixMultiply(
+					MatrixMultiply(MatrixScale(scale, scale, scale), gm.model.transform),
+					MatrixTranslate(gDrawPos.x, gDrawPos.y, gDrawPos.z)
+				);
+				Matrix weaponScale = MatrixScale(customWeaponScale, customWeaponScale, customWeaponScale);
+				Matrix offsetMatrix = MatrixMultiply(
+					MatrixRotateXYZ({ customWeaponOffsetRot.x * DEG2RAD, customWeaponOffsetRot.y * DEG2RAD, customWeaponOffsetRot.z * DEG2RAD }),
+					MatrixTranslate(customWeaponOffsetPos.x, customWeaponOffsetPos.y, customWeaponOffsetPos.z)
+				);
+				Matrix finalTransform = MatrixMultiply(MatrixMultiply(weaponScale, offsetMatrix), boneMat);
+				finalTransform = MatrixMultiply(finalTransform, playerWorld);
+
+				rlDisableBackfaceCulling();
+				if (DataManager::loadedModels.count(finalKey)) {
+					Model& wm = DataManager::loadedModels[finalKey].model;
+					wm.transform = finalTransform;
+					DrawModel(wm, { 0,0,0 }, 1.0f, gCol);
+					wm.transform = MatrixIdentity();
+				}
+				rlEnableBackfaceCulling();
+			}
+			gm.model.transform = MatrixIdentity();
+		}
+	}
+
+	// =========================================================================
+	// 2. 現在フレームのプレイヤー本体描画
+	// =========================================================================
 	ModelAnimation anim = gm.anims[currentAnimIndex];
 	int frame = (currentAnimIndex <= 3) ? (int)fminf(animTime, (float)anim.frameCount - 1) : (int)fmodf(animTime, (float)anim.frameCount);
 
 	UpdateModelAnimation(gm.model, anim, frame);
 	for (int i = 0; i < gm.model.boneCount; i++) gm.model.bindPose[i].scale = { 1.0f, 1.0f, 1.0f };
 
-	float scale = 0.01f;
-	float yOffset = -0.4f;
 	Vector3 drawPos = { position.x, position.y + yOffset, position.z };
-
 	gm.model.transform = MatrixMultiply(MatrixRotateX(-90 * DEG2RAD), MatrixRotateY(modelRotation * DEG2RAD));
 
 	Color pCol = WHITE;
@@ -1222,38 +1329,19 @@ void Player::Draw(bool debug) {
 
 	if (currentWeapon != NONE && !isDead && gm.handBoneIndex != -1) {
 		Matrix boneMat = GetPlayerBoneGlobalMatrix(gm.model, anim, frame, gm.handBoneIndex);
-
 		Matrix playerWorld = MatrixMultiply(
 			MatrixMultiply(MatrixScale(scale, scale, scale), gm.model.transform),
 			MatrixTranslate(drawPos.x, drawPos.y, drawPos.z)
 		);
-
 		Matrix weaponScale = MatrixScale(customWeaponScale, customWeaponScale, customWeaponScale);
-
 		Matrix offsetMatrix = MatrixMultiply(
 			MatrixRotateXYZ({ customWeaponOffsetRot.x * DEG2RAD, customWeaponOffsetRot.y * DEG2RAD, customWeaponOffsetRot.z * DEG2RAD }),
 			MatrixTranslate(customWeaponOffsetPos.x, customWeaponOffsetPos.y, customWeaponOffsetPos.z)
 		);
-
-		Matrix finalTransform = MatrixMultiply(weaponScale, offsetMatrix);
-		finalTransform = MatrixMultiply(finalTransform, boneMat);
+		Matrix finalTransform = MatrixMultiply(MatrixMultiply(weaponScale, offsetMatrix), boneMat);
 		finalTransform = MatrixMultiply(finalTransform, playerWorld);
 
-		int equipId = equippedData[activeSlot].id;
-		std::string baseKey = (currentWeapon == SWORD) ? "Wpn_Sword" : (currentWeapon == AXE ? "Wpn_Axe" : (currentWeapon == WAND ? "Wpn_Wand" : "Wpn_Spear"));
-		std::string finalKey = baseKey;
-
-		std::string customName = equippedData[activeSlot].modelName;
-		if (!customName.empty() && DataManager::loadedModels.count(customName) > 0) {
-			finalKey = customName;
-		}
-		else {
-			if (equipId >= 400 && equipId < 500) { if (DataManager::loadedModels.count(baseKey + "_Legend")) finalKey = baseKey + "_Legend"; }
-			if (DataManager::loadedModels.count("Wpn_" + std::to_string(equipId))) finalKey = "Wpn_" + std::to_string(equipId);
-		}
-
 		rlDisableBackfaceCulling();
-
 		if (DataManager::loadedModels.count(finalKey)) {
 			Model& wm = DataManager::loadedModels[finalKey].model;
 			wm.transform = finalTransform;
@@ -1267,7 +1355,6 @@ void Player::Draw(bool debug) {
 			DrawModelWires(wm, { 0,0,0 }, 1.0f, MAROON);
 			wm.transform = MatrixIdentity();
 		}
-
 		rlEnableBackfaceCulling();
 	}
 	gm.model.transform = MatrixIdentity();
@@ -1295,7 +1382,7 @@ void Player::Draw(bool debug) {
 }
 
 // =============================================================================
-// ★ X線自機シルエット描画（手前壁の背後で単色ネオンシルエットとして描画）
+// X線自機シルエット描画
 // =============================================================================
 void Player::DrawSilhouette(Color col) {
 	if (DataManager::loadedModels.count("Player") == 0) return;
@@ -1310,40 +1397,29 @@ void Player::DrawSilhouette(Color col) {
 	Vector3 drawPos = { position.x, position.y + yOffset, position.z };
 
 	gm.model.transform = MatrixMultiply(MatrixRotateX(-90 * DEG2RAD), MatrixRotateY(modelRotation * DEG2RAD));
-
-	// 自機モデルを単色シルエットとして描画
 	DrawModel(gm.model, drawPos, scale, col);
 
-	// 武器モデルも同じシルエット色で描画
 	if (currentWeapon != NONE && !isDead && gm.handBoneIndex != -1) {
 		Matrix boneMat = GetPlayerBoneGlobalMatrix(gm.model, anim, frame, gm.handBoneIndex);
-
 		Matrix playerWorld = MatrixMultiply(
 			MatrixMultiply(MatrixScale(scale, scale, scale), gm.model.transform),
 			MatrixTranslate(drawPos.x, drawPos.y, drawPos.z)
 		);
-
 		Matrix weaponScale = MatrixScale(customWeaponScale, customWeaponScale, customWeaponScale);
-
 		Matrix offsetMatrix = MatrixMultiply(
 			MatrixRotateXYZ({ customWeaponOffsetRot.x * DEG2RAD, customWeaponOffsetRot.y * DEG2RAD, customWeaponOffsetRot.z * DEG2RAD }),
 			MatrixTranslate(customWeaponOffsetPos.x, customWeaponOffsetPos.y, customWeaponOffsetPos.z)
 		);
-
-		Matrix finalTransform = MatrixMultiply(weaponScale, offsetMatrix);
-		finalTransform = MatrixMultiply(finalTransform, boneMat);
+		Matrix finalTransform = MatrixMultiply(MatrixMultiply(weaponScale, offsetMatrix), boneMat);
 		finalTransform = MatrixMultiply(finalTransform, playerWorld);
 
 		int equipId = equippedData[activeSlot].id;
 		std::string baseKey = (currentWeapon == SWORD) ? "Wpn_Sword" : (currentWeapon == AXE ? "Wpn_Axe" : (currentWeapon == WAND ? "Wpn_Wand" : "Wpn_Spear"));
 		std::string finalKey = baseKey;
-
 		std::string customName = equippedData[activeSlot].modelName;
-		if (!customName.empty() && DataManager::loadedModels.count(customName) > 0) {
-			finalKey = customName;
-		}
+		if (!customName.empty() && DataManager::loadedModels.count(customName) > 0) finalKey = customName;
 		else {
-			if (equipId >= 400 && equipId < 500) { if (DataManager::loadedModels.count(baseKey + "_Legend")) finalKey = baseKey + "_Legend"; }
+			if (equipId >= 400 && equipId < 500 && DataManager::loadedModels.count(baseKey + "_Legend")) finalKey = baseKey + "_Legend";
 			if (DataManager::loadedModels.count("Wpn_" + std::to_string(equipId))) finalKey = "Wpn_" + std::to_string(equipId);
 		}
 
