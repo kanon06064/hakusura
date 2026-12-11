@@ -6,12 +6,12 @@
 // =============================================================================
 // ゲーム全体定数
 // =============================================================================
-const int MAX_MAP_WIDTH = 100;    // ダンジョンマップの最大幅
-const int MAX_MAP_HEIGHT = 100;   // ダンジョンマップの最大高さ
-const float TILE_SIZE = 2.0f;     // 1マスの3D空間でのサイズ
-const int MAX_ITEM_TYPES = 20;    // 所持できる消費・素材の最大種類数
-const int MAX_ITEM_STACK = 99;    // 1スロットにスタックできる最大数
-const int MAX_EQUIP_INV = 20;     // 所持できる装備品の最大数
+const int MAX_MAP_WIDTH = 100;
+const int MAX_MAP_HEIGHT = 100;
+const float TILE_SIZE = 2.0f;
+const int MAX_ITEM_TYPES = 20;
+const int MAX_ITEM_STACK = 99;
+const int MAX_EQUIP_INV = 20;
 
 // =============================================================================
 // 列挙型（Enum）定義
@@ -84,7 +84,6 @@ enum RoomType {
     RT_BOSS
 };
 
-// ★ 新アクティブスキル（WHIRLWIND, SHADOWSTEP, CATACLYSM）を含む完全定義
 enum SkillType {
     SKILL_PASSIVE = 0,
     SKILL_ACTIVE_DASH = 1,
@@ -93,9 +92,9 @@ enum SkillType {
     SKILL_ACTIVE_KONGO = 4,
     SKILL_ACTIVE_ZOUKYOU = 5,
     SKILL_ACTIVE_HEAL = 6,
-    SKILL_ACTIVE_WHIRLWIND = 7,  // 旋風斬
-    SKILL_ACTIVE_SHADOWSTEP = 8, // 影歩
-    SKILL_ACTIVE_CATACLYSM = 9   // 壊滅
+    SKILL_ACTIVE_WHIRLWIND = 7,
+    SKILL_ACTIVE_SHADOWSTEP = 8,
+    SKILL_ACTIVE_CATACLYSM = 9
 };
 
 enum QuestType {
@@ -204,7 +203,7 @@ struct Modifier {
     float def = 0.0f;
     float hp = 0.0f;
     float spd = 0.0f;
-    int immune = 0; // 0:なし, 1:炎上, 2:溶解, 3:凍傷, 4:衰弱, 99:全無効
+    int immune = 0;
 };
 
 struct ItemData {
@@ -337,6 +336,16 @@ struct GatherSpot {
     Color color = SKYBLUE;
     bool gathered = false;
     float pulseTime = 0.0f;
+};
+
+// ★ 破壊可能な樽（Barrel）構造体（ドロップ生成フラグ lootSpawned 付き）
+struct BarrelProp {
+    Vector3 pos = { 0.0f, 0.0f, 0.0f };
+    float radius = 0.45f;
+    float hp = 1.0f;
+    bool destroyed = false;
+    bool lootSpawned = false;
+    float rotation = 0.0f;
 };
 
 struct DamageResult {

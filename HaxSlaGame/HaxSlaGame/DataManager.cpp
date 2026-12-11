@@ -32,7 +32,6 @@ Texture2D DataManager::titleBg = { 0 };
 Model DataManager::fallbackWeaponModel = { 0 };
 KeyConfig DataManager::keyConfig;
 
-// ★ 距離フォグ対応の内蔵シェーダー
 static Shader dungeonShader = { 0 };
 static bool isShaderLoaded = false;
 static int viewPosLoc = -1;
@@ -97,7 +96,6 @@ void DataManager::CacheBoneIndices(GameModel& gm) {
     }
 }
 
-// ★ 距離フォグ＋平行光源ライティングを適用する関数
 static void ApplyLightingToModel(Model& model) {
     if (!isShaderLoaded) {
         const char* vs =
@@ -140,7 +138,6 @@ static void ApplyLightingToModel(Model& model) {
             "    float ambient = 0.45;\n"
             "    float light = ambient + diff * 0.65;\n"
             "    vec3 litColor = baseCol.rgb * light;\n"
-            // 距離フォグ計算（奥に向かってフォグカラーへ自然に減衰）
             "    float dist = length(viewPos - fragPosition);\n"
             "    float fogFactor = clamp((dist - fogNear) / (fogFar - fogNear), 0.0, 1.0);\n"
             "    finalColor = vec4(mix(litColor, fogColor, fogFactor), baseCol.a);\n"
@@ -160,25 +157,22 @@ static void ApplyLightingToModel(Model& model) {
 }
 
 Color DataManager::GetDungeonFogColor(int dungeonId, bool isHome) {
-    if (isHome) return Color{ 8, 12, 22, 255 }; // 拠点：深い夜の青黒
-    if (dungeonId == 1) return Color{ 24, 8, 8, 255 }; // 灼熱：溶岩の暗赤
-    if (dungeonId == 2) return Color{ 16, 6, 26, 255 }; // 深淵：妖艶な暗紫
-    return Color{ 10, 14, 18, 255 }; // 通常ダンジョン：暗黒スレート
+    if (isHome) return Color{ 8, 12, 22, 255 };
+    if (dungeonId == 1) return Color{ 24, 8, 8, 255 };
+    if (dungeonId == 2) return Color{ 16, 6, 26, 255 };
+    return Color{ 10, 14, 18, 255 };
 }
 
 void DataManager::UpdateDungeonFog(Camera3D cam, int dungeonId, bool isHome) {
     if (!isShaderLoaded) return;
 
-    // カメラ位置の更新
     float cPos[3] = { cam.position.x, cam.position.y, cam.position.z };
     SetShaderValue(dungeonShader, viewPosLoc, cPos, SHADER_UNIFORM_VEC3);
 
-    // フォグカラーの更新
     Color fc = GetDungeonFogColor(dungeonId, isHome);
     float fCol[3] = { (float)fc.r / 255.0f, (float)fc.g / 255.0f, (float)fc.b / 255.0f };
     SetShaderValue(dungeonShader, fogColorLoc, fCol, SHADER_UNIFORM_VEC3);
 
-    // フォグの開始距離と最大濃度距離（手前15mから始まり、35mで完全に霞む）
     float fNear = 16.0f;
     float fFar = 36.0f;
     SetShaderValue(dungeonShader, fogNearLoc, &fNear, SHADER_UNIFORM_FLOAT);
@@ -445,12 +439,12 @@ void DataManager::LoadAllData() {
         }
     }
 
-    // 環境モデル（ダンジョン床・壁・宝箱など）のロード
+    // ★ 樽（Barrel）を環境モデルリストに追加
     std::vector<std::string> envModels = {
         "Obj_Storage", "Obj_Reforge", "Obj_Craft", "Obj_Portal", "Obj_StairsDown", "Obj_StairsUp", "Obj_Heal", "Obj_QuestBoard", "Player",
         "Wpn_Sword", "Wpn_Spear", "Wpn_Axe", "Wpn_Wand",
         "Wpn_Sword_Legend", "Wpn_Spear_Legend", "Wpn_Axe_Legend", "Wpn_Wand_Legend",
-        "Dungeon_Floor", "Dungeon_Wall"
+        "Dungeon_Floor", "Dungeon_Wall", "Barrel"
     };
     for (const auto& mName : envModels) {
         std::string objPath = FindRes(mName, ".obj", "OBJ");
@@ -482,7 +476,6 @@ void DataManager::LoadAllData() {
                 }
             }
             else {
-                // ダンジョンモデルや宝箱に距離フォグ＋ライティングシェーダーを適用
                 ApplyLightingToModel(gm.model);
             }
 

@@ -414,6 +414,67 @@ void Game::Update() {
             AudioManager::PlayBGM(BGM_NONE);
         }
 
+        // =====================================================================
+        // ★ 破壊された樽（Barrel）の破片・SE・アイテム＆ゴールド物理ドロップ
+        // =====================================================================
+        for (auto& b : dungeon.barrels) {
+            if (b.destroyed && !b.lootSpawned) {
+                b.lootSpawned = true;
+
+                // 1. 木片破片・土煙エフェクトの発生
+                Vector3 bCenter = Vector3Add(b.pos, { 0, 0.45f, 0 });
+                fxManager.SpawnEffect(bCenter, { 0, 1, 0 }, FX_SMASH, Color{ 160, 110, 60, 255 }, 1.3f);
+                fxManager.SpawnEffect(bCenter, { 0, 1, 0 }, FX_HIT, Color{ 110, 75, 35, 255 }, 1.6f);
+                fxManager.ShakeScreen(0.08f, 0.18f);
+                AudioManager::PlaySE(SE_REFORGE);
+
+                // 2. 中身のドロップ抽選（ハクスラの探索快感！）
+                int roll = GetRandomValue(1, 100);
+
+                if (roll <= 55) {
+                    // 55%の確率でゴールド（金貨）が飛び散る
+                    int goldGain = GetRandomValue(15, 60);
+                    player->gold += goldGain;
+                    ResultScreen::RecordGold(goldGain);
+                    fxManager.SpawnDamageText(Vector3Add(b.pos, { 0, 0.6f, 0 }), goldGain, false);
+                    UI::AddSystemLog(TextFormat("+%d G", goldGain), YELLOW);
+                }
+                else if (roll <= 80) {
+                    // 25%の確率で回復キノコ（ID 2）が飛び出す
+                    ItemData cfg = DataManager::GetItemConfigCopy(2);
+                    if (cfg.id != -1) {
+                        DroppedItem di;
+                        di.pos = Vector3Add(b.pos, { 0, 0.5f, 0 });
+                        di.data = cfg;
+                        di.vel = {
+                            (float)GetRandomValue(-15, 15) * 0.01f,
+                            (float)GetRandomValue(25, 35) * 0.01f,
+                            (float)GetRandomValue(-15, 15) * 0.01f
+                        };
+                        di.rotation = (float)GetRandomValue(0, 360);
+                        droppedItems.push_back(di);
+                    }
+                }
+                else {
+                    // 20%の確率で魔水晶（ID 17）または素材が飛び出す
+                    int dropMatId = (GetRandomValue(1, 100) <= 60) ? 17 : GetRandomValue(10, 16);
+                    ItemData cfg = DataManager::GetItemConfigCopy(dropMatId);
+                    if (cfg.id != -1) {
+                        DroppedItem di;
+                        di.pos = Vector3Add(b.pos, { 0, 0.5f, 0 });
+                        di.data = cfg;
+                        di.vel = {
+                            (float)GetRandomValue(-15, 15) * 0.01f,
+                            (float)GetRandomValue(30, 40) * 0.01f,
+                            (float)GetRandomValue(-15, 15) * 0.01f
+                        };
+                        di.rotation = (float)GetRandomValue(0, 360);
+                        droppedItems.push_back(di);
+                    }
+                }
+            }
+        }
+
         for (int i = (int)enemies.size() - 1; i >= 0; i--) {
             if (!isHitStop) {
                 enemies[i].Update(*player, dungeon, fxManager);
@@ -442,7 +503,7 @@ void Game::Update() {
                     AudioManager::PlaySE(SE_SAVE);
 
                     bool isFinalBoss = isPortfolioMode ? (floor == 3) : (currentDungeonId == 2 && floor == 100);
-                    std::string logMsg = isFinalBoss ? T("BOSS_BANNER_SUB_FINAL", "深淵の魔王を完全に討ち滅ぼした") : T("BOSS_BANNER_TITLE", "ボス討伐完了");
+                    std::string logMsg = isFinalBoss ? T("BOSS_BANNER_SUB_FINAL", "DEMON LORD SLAIN!") : T("BOSS_BANNER_TITLE", "BOSS DEFEATED!");
                     logs.insert(logs.begin(), { logMsg, 5.0f, GOLD });
 
                     int maxF = (currentDungeonId == 0) ? 30 : (currentDungeonId == 1) ? 50 : 100;
@@ -455,7 +516,7 @@ void Game::Update() {
                     }
                     else if (floor == maxF) {
                         if (currentDungeonId == unlockedDungeonId && unlockedDungeonId < 2) {
-                            unlockedDungeonId++; UI::AddSystemLog(T("LOG_NEXT_DUNGEON", "次のダンジョンが解放された！"), LIME);
+                            unlockedDungeonId++; UI::AddSystemLog(T("LOG_NEXT_DUNGEON", "NEXT DUNGEON UNLOCKED!"), LIME);
                         }
                         if (currentDungeonId == 2) {
                             state = STATE_GAMECLEAR;
@@ -463,7 +524,7 @@ void Game::Update() {
                             ResultScreen::FinishSession(floor, true);
                         }
                         else {
-                            UI::AddSystemLog(T("LOG_DUNGEON_CLEAR", "ダンジョンクリア！"), GOLD);
+                            UI::AddSystemLog(T("LOG_DUNGEON_CLEAR", "DUNGEON CLEARED!"), GOLD);
                         }
                     }
                 }
@@ -624,9 +685,7 @@ void Game::Update() {
             }
         }
 
-        // =====================================================================
-        // ★ 回復部屋（回復の泉）: 触れた瞬間に即時全回復！
-        // =====================================================================
+        // 回復部屋（回復の泉）: 触れた瞬間に即時全回復
         if (dungeon.healStationPos.x != -999 && dist2D(player->position, dungeon.healStationPos) < 2.2f) {
             if (player->hp < player->maxHp) {
                 player->hp = player->maxHp;

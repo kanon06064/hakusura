@@ -136,7 +136,7 @@ void EffectManager::UpdateHazards(float dt, Player& p) {
 
                 float takenDmg = p.TakeDamage(hz.dps * 0.5f, hz.element, nullptr, *this);
                 if (takenDmg > 0.0f) {
-                    std::string swampFmt = DataManager::uiStrings.count("LOG_POISON_SWAMP") ? DataManager::uiStrings["LOG_POISON_SWAMP"] : "毒沼の浸食！ %d のダメージを受けた！";
+                    std::string swampFmt = DataManager::uiStrings.count("LOG_POISON_SWAMP") ? DataManager::uiStrings["LOG_POISON_SWAMP"] : "Poison swamp damage: %d!";
                     UI::AddSystemLog(TextFormat(swampFmt.c_str(), (int)takenDmg), hz.color);
                 }
             }
@@ -160,6 +160,19 @@ void EffectManager::CheckProjectileCollisions(std::vector<Enemy>& enemies, Playe
         if (!proj.active) continue;
 
         if (proj.isPlayer) {
+            // ★ プレイヤーの魔法弾による樽の破壊判定
+            for (auto& b : d.barrels) {
+                if (b.destroyed) continue;
+                float dist = Vector2Distance({ proj.pos.x, proj.pos.z }, { b.pos.x, b.pos.z });
+                if (dist < proj.radius + b.radius) {
+                    b.destroyed = true;
+                    proj.active = false;
+                    SpawnEffect(proj.pos, { 0,0,0 }, FX_HIT, ORANGE);
+                    break;
+                }
+            }
+            if (!proj.active) continue;
+
             for (auto& e : enemies) {
                 float distXZ = Vector2Distance({ proj.pos.x, proj.pos.z }, { e.position.x, e.position.z });
                 float distY = fabsf(proj.pos.y - (e.position.y + 0.4f));
@@ -198,16 +211,16 @@ void EffectManager::CheckProjectileCollisions(std::vector<Enemy>& enemies, Playe
                     }
 
                     if (dmgRes.isSweetSpot) {
-                        UI::AddSystemLog(T("LOG_SWEET_SPOT", "★ スイートスポット命中！ ★"), GOLD);
+                        UI::AddSystemLog(T("LOG_SWEET_SPOT", "★ SWEET SPOT! ★"), GOLD);
                     }
 
                     if (dmgRes.elemMultiplier > 1.1f) {
-                        std::string weakFmt = DataManager::uiStrings.count("LOG_WEAKNESS_HIT") ? DataManager::uiStrings["LOG_WEAKNESS_HIT"] : "★ %s に %d の特効ダメージ！ ★";
+                        std::string weakFmt = DataManager::uiStrings.count("LOG_WEAKNESS_HIT") ? DataManager::uiStrings["LOG_WEAKNESS_HIT"] : "★ %s WEAKNESS! %d DMG! ★";
                         Color elemCol = Player::GetElementColor(weaponElem);
                         UI::AddSystemLog(TextFormat(weakFmt.c_str(), e.data.name.c_str(), dmgRes.damage), elemCol);
                     }
                     else if (dmgRes.elemMultiplier < 0.9f) {
-                        std::string resFmt = DataManager::uiStrings.count("LOG_RESISTED_ATTACK") ? DataManager::uiStrings["LOG_RESISTED_ATTACK"] : "[耐性] %s に攻撃を軽減された！ (%d ダメージ)";
+                        std::string resFmt = DataManager::uiStrings.count("LOG_RESISTED_ATTACK") ? DataManager::uiStrings["LOG_RESISTED_ATTACK"] : "[RESIST] %s: %d DMG";
                         UI::AddSystemLog(TextFormat(resFmt.c_str(), e.data.name.c_str(), dmgRes.damage), LIGHTGRAY);
                     }
                     else if (dmgRes.isCrit) {
@@ -241,11 +254,11 @@ void EffectManager::CheckProjectileCollisions(std::vector<Enemy>& enemies, Playe
                 if (finalDmg > 0.0f) {
                     float resist = p.GetPlayerElementResistance(projElem);
                     if (resist > 0.05f) {
-                        std::string resFmt = DataManager::uiStrings.count("LOG_RESISTED_PROJ") ? DataManager::uiStrings["LOG_RESISTED_PROJ"] : "★ 魔法攻撃を耐性で軽減！ (-%d%%) ★";
+                        std::string resFmt = DataManager::uiStrings.count("LOG_RESISTED_PROJ") ? DataManager::uiStrings["LOG_RESISTED_PROJ"] : "★ RESISTED! (-%d%%) ★";
                         UI::AddSystemLog(TextFormat(resFmt.c_str(), (int)(resist * 100)), SKYBLUE);
                     }
                     else {
-                        std::string hitFmt = DataManager::uiStrings.count("LOG_ENEMY_HIT") ? DataManager::uiStrings["LOG_ENEMY_HIT"] : "敵の攻撃！ %d のダメージを受けた！";
+                        std::string hitFmt = DataManager::uiStrings.count("LOG_ENEMY_HIT") ? DataManager::uiStrings["LOG_ENEMY_HIT"] : "ENEMY HIT: %d DMG!";
                         UI::AddSystemLog(TextFormat(hitFmt.c_str(), (int)finalDmg), RED);
                     }
                 }

@@ -25,6 +25,7 @@ public:
 
     std::vector<Vector3> treasureSpots;
     std::vector<GatherSpot> gatherSpots;
+    std::vector<BarrelProp> barrels; // ★ 配置された樽（Barrel）のリスト
 
     bool isHome;
     int currentWidth;
@@ -37,6 +38,7 @@ public:
 
     bool IsWall(float x, float z);
     bool CheckCollisionRadius(Vector3 pos, float radius);
+    bool CheckBarrelCollision(Vector3 pos, float radius); // ★ 樽との円形衝突判定
     bool HasLineOfSight(Vector3 start, Vector3 end);
     bool IsDiscovered(float x, float z);
 

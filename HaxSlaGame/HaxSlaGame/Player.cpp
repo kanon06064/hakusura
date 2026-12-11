@@ -144,7 +144,7 @@ float Player::TakeDamage(float rawDmg, int attackElem, Enemy* attacker, EffectMa
 		AudioManager::PlaySE(SE_SAVE);
 		fx.SpawnEffect(position, { 0, 1, 0 }, FX_EXPLOSION, GOLD, 3.5f);
 		fx.ShakeScreen(0.4f, 0.8f);
-		UI::AddSystemLog("★ 不撓不屈発動！ HP1で耐え3秒間無敵！ ★", GOLD);
+		UI::AddSystemLog("★ Undying Will Triggered! 3s Invincible! ★", GOLD);
 	}
 	else {
 		hp -= finalDmg;
@@ -161,13 +161,13 @@ float Player::TakeDamage(float rawDmg, int attackElem, Enemy* attacker, EffectMa
 			attacker->hp -= reflectedDmg;
 			fx.SpawnDamageText(attacker->position, (int)reflectedDmg, true);
 			fx.SpawnEffect(attacker->position, { 0, 1, 0 }, FX_HIT, GOLD);
-			UI::AddSystemLog(TextFormat("★ 反撃！ %s に %d の反射ダメージ！ ★", attacker->data.name.c_str(), (int)reflectedDmg), GOLD);
+			UI::AddSystemLog(TextFormat("★ Reflected! %s took %d DMG! ★", attacker->data.name.c_str(), (int)reflectedDmg), GOLD);
 		}
 	}
 
 	if (attackElem != ELEM_NONE && GetRandomValue(1, 100) <= 35) {
 		if (HasStatusImmunity(attackElem)) {
-			std::string immFmt = DataManager::uiStrings.count("LOG_STATUS_IMMUNE") ? DataManager::uiStrings["LOG_STATUS_IMMUNE"] : "★ 耐性モディファイアで状態異常を無効化した！ ★";
+			std::string immFmt = DataManager::uiStrings.count("LOG_STATUS_IMMUNE") ? DataManager::uiStrings["LOG_STATUS_IMMUNE"] : "★ Status Effect Resisted by Modifier! ★";
 			UI::AddSystemLog(immFmt, GREEN);
 		}
 		else {
@@ -326,6 +326,13 @@ void Player::PerformWhirlwind(std::vector<Enemy>& enemies, Dungeon& d, EffectMan
 		}
 	}
 
+	for (auto& b : d.barrels) {
+		if (b.destroyed) continue;
+		if (Vector3Distance(position, b.pos) <= whirlRadius + b.radius) {
+			b.destroyed = true;
+		}
+	}
+
 	if (hitCount > 0) {
 		fx.TriggerHitStop(0.08f);
 		ApplyLifesteal(totalDmg, fx);
@@ -340,7 +347,7 @@ void Player::PerformShadowstep(Vector3 aimDir, Dungeon& d, EffectManager& fx) {
 
 	for (float step = 0.5f; step <= 5.0f; step += 0.5f) {
 		Vector3 checkPos = Vector3Add(position, Vector3Scale(dirNorm, step));
-		if (!d.CheckCollisionRadius(checkPos, radius)) {
+		if (!d.CheckCollisionRadius(checkPos, radius) && !d.CheckBarrelCollision(checkPos, radius)) {
 			finalPos = checkPos;
 		}
 		else {
@@ -355,7 +362,7 @@ void Player::PerformShadowstep(Vector3 aimDir, Dungeon& d, EffectManager& fx) {
 	fx.SpawnEffect(position, { 0, 1, 0 }, FX_SMASH, DARKPURPLE, 2.0f);
 	AudioManager::PlaySE(SE_SKILL);
 
-	UI::AddSystemLog(T("LOG_SHADOWSTEP", "★ 影歩発動！ 次の攻撃が確定会心！ ★"), PURPLE);
+	UI::AddSystemLog(T("LOG_SHADOWSTEP", "★ SHADOWSTEP! Critical Guaranteed! ★"), PURPLE);
 }
 
 void Player::PerformCataclysm(std::vector<Enemy>& enemies, Dungeon& d, EffectManager& fx) {
@@ -388,12 +395,19 @@ void Player::PerformCataclysm(std::vector<Enemy>& enemies, Dungeon& d, EffectMan
 		}
 	}
 
+	for (auto& b : d.barrels) {
+		if (b.destroyed) continue;
+		if (Vector3Distance(position, b.pos) <= aoeR + b.radius) {
+			b.destroyed = true;
+		}
+	}
+
 	if (totalDmg > 0) {
 		ApplyLifesteal(totalDmg, fx);
 	}
 
 	if (detonatedAny) {
-		UI::AddSystemLog(T("LOG_CATACLYSM", "★ 壊滅！ 状態異常を起爆した！ ★"), GOLD);
+		UI::AddSystemLog(T("LOG_CATACLYSM", "★ CATACLYSM! Status Detonated! ★"), GOLD);
 	}
 	attackTimer = 0.5f;
 }
@@ -827,6 +841,7 @@ void Player::UpdateHuntQuest(int eId) { for (auto& q : activeQuests) if (!q.isCo
 bool Player::CheckGatherQuest(int itemId, int count) { int sum = 0; for (auto& i : inventoryItems) if (i.id == itemId) sum += i.count; return sum >= count; }
 void Player::CompleteQuest(int qId) { for (auto it = activeQuests.begin(); it != activeQuests.end(); ++it) if (it->questId == qId) { QuestData d = DataManager::GetQuestData(qId); gold += d.rewardGold; if (d.rewardItemId != -1) { ItemData r = DataManager::GetItemConfigCopy(d.rewardItemId); r.count = d.rewardItemCount; AddToInventory(r); } clearedQuests.push_back(qId); activeQuests.erase(it); AudioManager::PlaySE(SE_REFORGE); return; } }
 
+// 通常攻撃（敵だけでなく樽の破壊判定も実行）
 void Player::PerformAttack(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, EffectManager& fx) {
 	AudioManager::PlaySE(SE_ATTACK);
 	Vector3 origin = Vector3Add(position, { 0, 0.75f, 0 });
@@ -903,15 +918,15 @@ void Player::PerformAttack(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, 
 					}
 
 					if (dmgRes.isSweetSpot) {
-						UI::AddSystemLog(T("LOG_SWEET_SPOT", "★ スイートスポット命中！ ★"), GOLD);
+						UI::AddSystemLog(T("LOG_SWEET_SPOT", "★ SWEET SPOT! ★"), GOLD);
 					}
 
 					if (dmgRes.elemMultiplier > 1.1f) {
-						std::string weakFmt = DataManager::uiStrings.count("LOG_WEAKNESS_HIT") ? DataManager::uiStrings["LOG_WEAKNESS_HIT"] : "★ %s に %d の特効ダメージ！ ★";
+						std::string weakFmt = DataManager::uiStrings.count("LOG_WEAKNESS_HIT") ? DataManager::uiStrings["LOG_WEAKNESS_HIT"] : "★ %s WEAKNESS! %d DMG! ★";
 						UI::AddSystemLog(TextFormat(weakFmt.c_str(), e.data.name.c_str(), dmgRes.damage), hitCol);
 					}
 					else if (dmgRes.elemMultiplier < 0.9f) {
-						std::string resFmt = DataManager::uiStrings.count("LOG_RESISTED_ATTACK") ? DataManager::uiStrings["LOG_RESISTED_ATTACK"] : "[耐性] %s に攻撃を軽減された！ (%d ダメージ)";
+						std::string resFmt = DataManager::uiStrings.count("LOG_RESISTED_ATTACK") ? DataManager::uiStrings["LOG_RESISTED_ATTACK"] : "[RESIST] %s: %d DMG";
 						UI::AddSystemLog(TextFormat(resFmt.c_str(), e.data.name.c_str(), dmgRes.damage), LIGHTGRAY);
 					}
 					else if (dmgRes.isCrit) {
@@ -924,6 +939,20 @@ void Player::PerformAttack(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, 
 					e.hudTimer = 5.0f;
 					isStealth = false;
 					hitAny = true;
+				}
+			}
+		}
+
+		// 通常攻撃による樽の破壊判定
+		for (auto& b : d.barrels) {
+			if (b.destroyed) continue;
+			float dist = Vector3Distance(position, b.pos);
+			if (dist <= atkRange + b.radius) {
+				Vector3 toBarrel = Vector3Normalize(Vector3Subtract(b.pos, position));
+				float dot = Vector3DotProduct(ad, toBarrel);
+				float reqDot = (currentWeapon == SPEAR) ? 0.6f : 0.0f;
+				if (dot >= reqDot) {
+					b.destroyed = true;
 				}
 			}
 		}
@@ -951,6 +980,7 @@ void Player::PerformAttack(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, 
 	}
 }
 
+// 強撃（SMASH）
 void Player::PerformSmash(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, EffectManager& fx) {
 	AudioManager::PlaySE(SE_SKILL);
 	fx.SpawnEffect(Vector3Add(position, { 0, 0.8f, 0 }), ad, FX_SMASH, RED, 4.2f);
@@ -988,6 +1018,14 @@ void Player::PerformSmash(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, E
 		}
 	}
 
+	// 強撃による樽の破壊
+	for (auto& b : d.barrels) {
+		if (b.destroyed) continue;
+		if (Vector3Distance(position, b.pos) <= 4.5f + b.radius) {
+			b.destroyed = true;
+		}
+	}
+
 	if (hitAny && totalDmgDealt > 0) {
 		ApplyLifesteal(totalDmgDealt, fx);
 	}
@@ -1004,6 +1042,7 @@ void Player::PerformSmash(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, E
 	}
 }
 
+// 毎フレームの更新処理（★ リンカーエラーの対象だった関数です）
 void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, EffectManager& fx, bool stop) {
 	if (stop) return;
 	float dt = GetFrameTime();
@@ -1041,9 +1080,7 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 		RecalculateStats();
 	}
 
-	// =========================================================================
-	// ★ 残像（Ghost Trail）の更新と生成
-	// =========================================================================
+	// 残像の更新
 	for (int i = (int)ghosts.size() - 1; i >= 0; i--) {
 		ghosts[i].life -= dt;
 		if (ghosts[i].life <= 0.0f) {
@@ -1051,7 +1088,7 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 		}
 	}
 
-	// ダッシュ中に 0.05秒間隔で残像スナップショットを生成
+	// ダッシュ中の残像生成
 	if (dashTimer > 0.0f) {
 		ghostSpawnTimer -= dt;
 		if (ghostSpawnTimer <= 0.0f) {
@@ -1074,10 +1111,9 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 			g.life = 0.28f;
 			g.maxLife = 0.28f;
 
-			// 状態に応じたカラー
-			g.color = Color{ 70, 190, 255, 190 }; // 通常: 鮮やかなサイバーブルー
-			if (undyingTimer > 0.0f) g.color = Color{ 255, 215, 0, 210 };      // 無敵: ゴールド
-			else if (isStealth) g.color = Color{ 170, 100, 255, 170 };          // 隠密: パープル
+			g.color = Color{ 70, 190, 255, 190 };
+			if (undyingTimer > 0.0f) g.color = Color{ 255, 215, 0, 210 };
+			else if (isStealth) g.color = Color{ 170, 100, 255, 170 };
 
 			ghosts.push_back(g);
 		}
@@ -1130,8 +1166,15 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 
 		if (isMoving) {
 			md = Vector3Normalize(md); Vector3 v = Vector3Scale(md, curSpd);
-			if (!d.CheckCollisionRadius(Vector3Add(position, { v.x,0,0 }), radius)) position.x += v.x;
-			if (!d.CheckCollisionRadius(Vector3Add(position, { 0,0,v.z }), radius)) position.z += v.z;
+			Vector3 nextPosX = Vector3Add(position, { v.x, 0, 0 });
+			Vector3 nextPosZ = Vector3Add(position, { 0, 0, v.z });
+
+			if (!d.CheckCollisionRadius(nextPosX, radius) && !d.CheckBarrelCollision(nextPosX, radius)) {
+				position.x += v.x;
+			}
+			if (!d.CheckCollisionRadius(nextPosZ, radius) && !d.CheckBarrelCollision(nextPosZ, radius)) {
+				position.z += v.z;
+			}
 			modelRotation = atan2f(md.x, md.z) * RAD2DEG;
 		}
 	}
@@ -1235,9 +1278,7 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 	animTime += dt * pSpd;
 }
 
-// =============================================================================
 // 通常描画（残像ゴースト描画を内包）
-// =============================================================================
 void Player::Draw(bool debug) {
 	if (DataManager::loadedModels.count("Player") == 0) return;
 	GameModel& gm = DataManager::loadedModels["Player"];
@@ -1246,7 +1287,6 @@ void Player::Draw(bool debug) {
 	float scale = 0.01f;
 	float yOffset = -0.4f;
 
-	// 武器モデルの特定用キー
 	int equipId = equippedData[activeSlot].id;
 	std::string baseKey = (currentWeapon == SWORD) ? "Wpn_Sword" : (currentWeapon == AXE ? "Wpn_Axe" : (currentWeapon == WAND ? "Wpn_Wand" : "Wpn_Spear"));
 	std::string finalKey = baseKey;
@@ -1259,11 +1299,9 @@ void Player::Draw(bool debug) {
 		if (DataManager::loadedModels.count("Wpn_" + std::to_string(equipId))) finalKey = "Wpn_" + std::to_string(equipId);
 	}
 
-	// =========================================================================
-	// ★ 1. 過去の残像（ゴーストトレイル）の半透明描画
-	// =========================================================================
+	// 1. 過去の残像（ゴーストトレイル）の描画
 	for (const auto& g : ghosts) {
-		float ratio = g.life / g.maxLife; // 1.0 -> 0.0
+		float ratio = g.life / g.maxLife;
 		Color gCol = Fade(g.color, ratio * 0.70f);
 
 		if (gm.animCount > g.animIndex && gm.anims != nullptr) {
@@ -1273,10 +1311,8 @@ void Player::Draw(bool debug) {
 			Vector3 gDrawPos = { g.position.x, g.position.y + yOffset, g.position.z };
 			gm.model.transform = MatrixMultiply(MatrixRotateX(-90 * DEG2RAD), MatrixRotateY(g.rotation * DEG2RAD));
 
-			// 残像本体を描画
 			DrawModel(gm.model, gDrawPos, scale, gCol);
 
-			// 残像の武器も同じポーズで描画
 			if (currentWeapon != NONE && !isDead && gm.handBoneIndex != -1) {
 				Matrix boneMat = GetPlayerBoneGlobalMatrix(gm.model, gAnim, g.frame, gm.handBoneIndex);
 				Matrix playerWorld = MatrixMultiply(
@@ -1304,9 +1340,7 @@ void Player::Draw(bool debug) {
 		}
 	}
 
-	// =========================================================================
 	// 2. 現在フレームのプレイヤー本体描画
-	// =========================================================================
 	ModelAnimation anim = gm.anims[currentAnimIndex];
 	int frame = (currentAnimIndex <= 3) ? (int)fminf(animTime, (float)anim.frameCount - 1) : (int)fmodf(animTime, (float)anim.frameCount);
 
@@ -1381,9 +1415,7 @@ void Player::Draw(bool debug) {
 	}
 }
 
-// =============================================================================
 // X線自機シルエット描画
-// =============================================================================
 void Player::DrawSilhouette(Color col) {
 	if (DataManager::loadedModels.count("Player") == 0) return;
 	GameModel& gm = DataManager::loadedModels["Player"];
@@ -1414,7 +1446,7 @@ void Player::DrawSilhouette(Color col) {
 		finalTransform = MatrixMultiply(finalTransform, playerWorld);
 
 		int equipId = equippedData[activeSlot].id;
-		std::string baseKey = (currentWeapon == SWORD) ? "Wpn_Sword" : (currentWeapon == AXE ? "Wpn_Axe" : (currentWeapon == WAND ? "Wpn_Wand" : "Wpn_Spear"));
+		std::string baseKey = (currentWeapon == SWORD) ? "Wpn_Sword" : (currentWeapon == AXE ? "Wpn_Axe" : (currentWeapon == WAND ? "Wpn_Spear" : ""));
 		std::string finalKey = baseKey;
 		std::string customName = equippedData[activeSlot].modelName;
 		if (!customName.empty() && DataManager::loadedModels.count(customName) > 0) finalKey = customName;

@@ -29,6 +29,7 @@ void Dungeon::Generate(bool homeMode, int floor, int dungeonId, int unlockedDung
     rooms.clear();
     treasureSpots.clear();
     gatherSpots.clear();
+    barrels.clear(); // ★ 樽リストの初期化
     lastVisGridX = -9999;
     lastVisGridZ = -9999;
 
@@ -209,6 +210,7 @@ void Dungeon::GenerateNormalFloor(int floor) {
         stairsDownPos = rooms[v.size() > 1 ? v.back() : v[0]].GetCenter(); stairsDownPos.y = 0.0f;
     }
 
+    // 採取スポットの生成
     int gatherCount = GetRandomValue(2, 4);
     for (int i = 0; i < gatherCount && i < (int)rooms.size(); i++) {
         Room& r = rooms[i];
@@ -236,6 +238,36 @@ void Dungeon::GenerateNormalFloor(int floor) {
             spot.color = (spot.materialItemId % 2 == 0) ? SKYBLUE : LIME;
         }
         gatherSpots.push_back(spot);
+    }
+
+    // =========================================================================
+    // ★ 樽（Barrel）のプロシージャル自動生成（各部屋の隅や壁際に配置）
+    // =========================================================================
+    for (const auto& r : rooms) {
+        if (r.type == RT_BOSS) continue;
+
+        // 部屋ごとに 2〜4 個の樽を壁際・角にスポーン
+        int barrelCountInRoom = GetRandomValue(2, 4);
+        for (int b = 0; b < barrelCountInRoom; b++) {
+            // 部屋の四隅の座標候補
+            int bx = (b % 2 == 0) ? (r.x + 1) : (r.x + r.width - 2);
+            int by = (b / 2 == 0) ? (r.y + 1) : (r.y + r.height - 2);
+
+            Vector3 bPos = { (float)bx * TILE_SIZE, 0.0f, (float)by * TILE_SIZE };
+
+            // 階段や宝箱の近すぎる位置は回避
+            if (stairsUpPos.x != -999 && Vector3Distance(bPos, stairsUpPos) < 3.5f) continue;
+            if (stairsDownPos.x != -999 && Vector3Distance(bPos, stairsDownPos) < 3.5f) continue;
+
+            BarrelProp bp;
+            bp.pos = bPos;
+            bp.radius = 0.45f;
+            bp.hp = 1.0f;
+            bp.destroyed = false;
+            bp.rotation = (float)GetRandomValue(0, 360);
+
+            barrels.push_back(bp);
+        }
     }
 }
 
@@ -306,8 +338,19 @@ void Dungeon::UpdateVisibility(Vector3 p, bool forceUpdate) {
     }
 }
 
+// 樽との円形コライダー衝突判定
+bool Dungeon::CheckBarrelCollision(Vector3 p, float r) {
+    for (const auto& b : barrels) {
+        if (b.destroyed) continue;
+        float dSq = (p.x - b.pos.x) * (p.x - b.pos.x) + (p.z - b.pos.z) * (p.z - b.pos.z);
+        float totalR = r + b.radius;
+        if (dSq < totalR * totalR) return true;
+    }
+    return false;
+}
+
 // =============================================================================
-// ダンジョン描画（逆L字コーナーの完全密着・階段深さ補正）
+// ダンジョン描画（樽の3Dモデル描画対応）
 // =============================================================================
 void Dungeon::Draw(bool showExit) {
     bool hasWallModel = (DataManager::loadedModels.count("Dungeon_Wall") > 0);
@@ -315,9 +358,6 @@ void Dungeon::Draw(bool showExit) {
 
     const float halfTile = TILE_SIZE * 0.5f; // 1.0f
     const float wallY = 0.92f;
-
-    // ★ 修正: オフセット量を 0.15m に設定し、壁の長さを 1.15倍 に伸ばすことで、
-    // 角（L字・逆L字）で2枚の壁が隙間なくピッタリ噛み合う！
     const float wallInset = 0.15f;
     const Vector3 wallScale = { 1.15f, 1.0f, 1.0f };
 
@@ -366,13 +406,13 @@ void Dungeon::Draw(bool showExit) {
                 }
             }
 
-            // 2. 壁マス（map == 1）の描画：wallScaleで長さを伸ばして角の隙間を完全密着！
+            // 2. 壁マス（map == 1）の描画
             if (map[x][y] == 1) {
                 if (hasWallModel) {
-                    bool floorSouth = (y + 1 < currentHeight && map[x][y + 1] == 0); // 南（手前、Z+）
-                    bool floorNorth = (y - 1 >= 0 && map[x][y - 1] == 0);           // 北（奥、Z-）
-                    bool floorEast = (x + 1 < currentWidth && map[x + 1][y] == 0);   // 東（右、X+）
-                    bool floorWest = (x - 1 >= 0 && map[x - 1][y] == 0);           // 西（左、X-）
+                    bool floorSouth = (y + 1 < currentHeight && map[x][y + 1] == 0);
+                    bool floorNorth = (y - 1 >= 0 && map[x][y - 1] == 0);
+                    bool floorEast = (x + 1 < currentWidth && map[x + 1][y] == 0);
+                    bool floorWest = (x - 1 >= 0 && map[x - 1][y] == 0);
 
                     if (floorSouth) {
                         Vector3 wallPos = { pos.x, wallY, pos.z + halfTile + wallInset };
@@ -399,10 +439,23 @@ void Dungeon::Draw(bool showExit) {
     }
 
     // =========================================================================
-    // 施設・階段・宝箱の描画
+    // ★ 樽（Barrel）の3Dモデル描画
     // =========================================================================
+    for (const auto& b : barrels) {
+        if (b.destroyed) continue;
+        if (!IsDiscovered(b.pos.x, b.pos.z)) continue;
 
-    // 1. 下り階段（ダンジョン内）：床穴の縁とツライチ（-0.55m）
+        if (DataManager::loadedModels.count("Barrel") > 0) {
+            DrawModelEx(DataManager::loadedModels["Barrel"].model, b.pos, { 0, 1, 0 }, b.rotation, { 1.0f, 1.0f, 1.0f }, WHITE);
+        }
+        else {
+            // フォールバック（茶色い円柱）
+            DrawCylinder(b.pos, b.radius, b.radius, 0.9f, 12, BROWN);
+            DrawCylinderWires(b.pos, b.radius, b.radius, 0.9f, 12, DARKBROWN);
+        }
+    }
+
+    // 1. 下り階段（ダンジョン内）
     if (showExit && stairsDownPos.x != -999 && IsDiscovered(stairsDownPos.x, stairsDownPos.z)) {
         if (DataManager::loadedModels.count("Obj_StairsDown") > 0) {
             Vector3 sPos = stairsDownPos;
@@ -414,7 +467,7 @@ void Dungeon::Draw(bool showExit) {
         }
     }
 
-    // 2. 上り階段（拠点へ帰還・上層へ戻る階段）：地上から上空へ登っていく高さ（+0.85m）
+    // 2. 上り階段
     if (stairsUpPos.x != -999 && IsDiscovered(stairsUpPos.x, stairsUpPos.z)) {
         if (DataManager::loadedModels.count("Obj_StairsDown") > 0) {
             Vector3 sPos = stairsUpPos;
@@ -426,13 +479,13 @@ void Dungeon::Draw(bool showExit) {
         }
     }
 
-    // 3. ホーム拠点の3つのダンジョン入口階段（下り階段）：穴の縁とツライチ（-0.55m）
+    // 3. ホーム拠点の3つのダンジョン入口階段
     if (isHome) {
         for (int i = 0; i < 3; i++) {
             if (dungeonEntrances[i].x != -999 && IsDiscovered(dungeonEntrances[i].x, dungeonEntrances[i].z)) {
                 Color tint = Color{ 245, 245, 250, 255 };
-                if (i == 1) tint = Color{ 255, 160, 160, 255 }; // 灼熱
-                if (i == 2) tint = Color{ 210, 160, 255, 255 }; // 深淵
+                if (i == 1) tint = Color{ 255, 160, 160, 255 };
+                if (i == 2) tint = Color{ 210, 160, 255, 255 };
 
                 if (DataManager::loadedModels.count("Obj_StairsDown") > 0) {
                     Vector3 ePos = dungeonEntrances[i];
@@ -446,7 +499,7 @@ void Dungeon::Draw(bool showExit) {
         }
     }
 
-    // 倉庫の宝箱（地面にぴったり接地）
+    // 倉庫の宝箱
     if (isHome && storageBoxPos.x != -999) {
         if (DataManager::loadedModels.count("Obj_Storage") > 0) {
             Vector3 cPos = storageBoxPos;
