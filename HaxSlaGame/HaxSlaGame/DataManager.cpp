@@ -439,12 +439,12 @@ void DataManager::LoadAllData() {
         }
     }
 
-    // ★ 樽（Barrel）を環境モデルリストに追加
+    // 環境モデルに Item_Mineral（採取用鉱石）を明示的に登録
     std::vector<std::string> envModels = {
         "Obj_Storage", "Obj_Reforge", "Obj_Craft", "Obj_Portal", "Obj_StairsDown", "Obj_StairsUp", "Obj_Heal", "Obj_QuestBoard", "Player",
         "Wpn_Sword", "Wpn_Spear", "Wpn_Axe", "Wpn_Wand",
         "Wpn_Sword_Legend", "Wpn_Spear_Legend", "Wpn_Axe_Legend", "Wpn_Wand_Legend",
-        "Dungeon_Floor", "Dungeon_Wall", "Barrel"
+        "Dungeon_Floor", "Dungeon_Wall", "Barrel", "Item_Mineral"
     };
     for (const auto& mName : envModels) {
         std::string objPath = FindRes(mName, ".obj", "OBJ");

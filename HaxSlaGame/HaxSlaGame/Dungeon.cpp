@@ -29,7 +29,7 @@ void Dungeon::Generate(bool homeMode, int floor, int dungeonId, int unlockedDung
     rooms.clear();
     treasureSpots.clear();
     gatherSpots.clear();
-    barrels.clear(); // ★ 樽リストの初期化
+    barrels.clear();
     lastVisGridX = -9999;
     lastVisGridZ = -9999;
 
@@ -240,22 +240,17 @@ void Dungeon::GenerateNormalFloor(int floor) {
         gatherSpots.push_back(spot);
     }
 
-    // =========================================================================
-    // ★ 樽（Barrel）のプロシージャル自動生成（各部屋の隅や壁際に配置）
-    // =========================================================================
+    // 樽のプロシージャル生成
     for (const auto& r : rooms) {
         if (r.type == RT_BOSS) continue;
 
-        // 部屋ごとに 2〜4 個の樽を壁際・角にスポーン
         int barrelCountInRoom = GetRandomValue(2, 4);
         for (int b = 0; b < barrelCountInRoom; b++) {
-            // 部屋の四隅の座標候補
             int bx = (b % 2 == 0) ? (r.x + 1) : (r.x + r.width - 2);
             int by = (b / 2 == 0) ? (r.y + 1) : (r.y + r.height - 2);
 
             Vector3 bPos = { (float)bx * TILE_SIZE, 0.0f, (float)by * TILE_SIZE };
 
-            // 階段や宝箱の近すぎる位置は回避
             if (stairsUpPos.x != -999 && Vector3Distance(bPos, stairsUpPos) < 3.5f) continue;
             if (stairsDownPos.x != -999 && Vector3Distance(bPos, stairsDownPos) < 3.5f) continue;
 
@@ -338,7 +333,6 @@ void Dungeon::UpdateVisibility(Vector3 p, bool forceUpdate) {
     }
 }
 
-// 樽との円形コライダー衝突判定
 bool Dungeon::CheckBarrelCollision(Vector3 p, float r) {
     for (const auto& b : barrels) {
         if (b.destroyed) continue;
@@ -350,13 +344,13 @@ bool Dungeon::CheckBarrelCollision(Vector3 p, float r) {
 }
 
 // =============================================================================
-// ダンジョン描画（樽の3Dモデル描画対応）
+// ダンジョン描画（採取クリスタル：回転停止＆1.5倍特大スケール対応）
 // =============================================================================
 void Dungeon::Draw(bool showExit) {
     bool hasWallModel = (DataManager::loadedModels.count("Dungeon_Wall") > 0);
     bool hasFloorModel = (DataManager::loadedModels.count("Dungeon_Floor") > 0);
 
-    const float halfTile = TILE_SIZE * 0.5f; // 1.0f
+    const float halfTile = TILE_SIZE * 0.5f;
     const float wallY = 0.92f;
     const float wallInset = 0.15f;
     const Vector3 wallScale = { 1.15f, 1.0f, 1.0f };
@@ -438,9 +432,7 @@ void Dungeon::Draw(bool showExit) {
         }
     }
 
-    // =========================================================================
-    // ★ 樽（Barrel）の3Dモデル描画
-    // =========================================================================
+    // 樽の描画
     for (const auto& b : barrels) {
         if (b.destroyed) continue;
         if (!IsDiscovered(b.pos.x, b.pos.z)) continue;
@@ -449,7 +441,6 @@ void Dungeon::Draw(bool showExit) {
             DrawModelEx(DataManager::loadedModels["Barrel"].model, b.pos, { 0, 1, 0 }, b.rotation, { 1.0f, 1.0f, 1.0f }, WHITE);
         }
         else {
-            // フォールバック（茶色い円柱）
             DrawCylinder(b.pos, b.radius, b.radius, 0.9f, 12, BROWN);
             DrawCylinderWires(b.pos, b.radius, b.radius, 0.9f, 12, DARKBROWN);
         }
@@ -556,27 +547,45 @@ void Dungeon::Draw(bool showExit) {
         if (!drawEnvTint("Obj_QuestBoard", questBoardPos, WHITE)) { DrawCube(questBoardPos, 2.0f, 2.0f, 0.2f, BEIGE); }
     }
 
+    // =========================================================================
+    // ★ 採取場所（GatherSpot）の3Dモデル描画（回転停止＆1.5倍特大サイズ）
+    // =========================================================================
     float curTime = (float)GetTime();
     for (const auto& spot : gatherSpots) {
         if (!IsDiscovered(spot.pos.x, spot.pos.z)) continue;
 
         Vector3 cPos = spot.pos;
+
         if (!spot.gathered) {
-            float pulse = sinf(curTime * 3.5f) * 0.1f;
-            cPos.y = 0.35f + pulse;
+            float pulse = sinf(curTime * 3.5f) * 0.12f;
+            // 1.5倍に大型化したため、地面との設置バランスを考慮して高さを 0.55m に設定
+            cPos.y = 0.55f + pulse;
 
-            DrawCylinder(cPos, 0.05f, 0.35f, 0.7f, 6, Fade(spot.color, 0.85f));
-            DrawCylinderWires(cPos, 0.05f, 0.35f, 0.7f, 6, Fade(WHITE, 0.95f));
+            // 水晶・鉱石OBJ（Item_Mineral）: 回転させず固定（0度）、スケールを従来の1.25から1.5倍（1.875）に拡大！
+            if (DataManager::loadedModels.count("Item_Mineral") > 0) {
+                DrawModelEx(DataManager::loadedModels["Item_Mineral"].model, cPos, { 0, 1, 0 }, 0.0f, { 1.875f, 1.875f, 1.875f }, spot.color);
+            }
+            else {
+                DrawCylinder(cPos, 0.08f, 0.50f, 1.05f, 6, Fade(spot.color, 0.85f));
+                DrawCylinderWires(cPos, 0.08f, 0.50f, 1.05f, 6, Fade(WHITE, 0.95f));
+            }
 
+            // 足元に広がる光の波紋リング（特大クリスタルに合わせて半径を拡張）
             Vector3 auraBase = { spot.pos.x, 0.06f, spot.pos.z };
-            float ringR = 0.75f + pulse * 0.5f;
-            DrawCylinderWires(auraBase, ringR, ringR, 0.02f, 16, Fade(spot.color, 0.8f));
+            float ringR = 1.15f + pulse * 0.6f;
+            DrawCylinderWires(auraBase, ringR, ringR, 0.02f, 16, Fade(spot.color, 0.85f));
             DrawCylinder(auraBase, ringR * 0.7f, ringR * 0.7f, 0.01f, 16, Fade(spot.color, 0.25f));
         }
         else {
-            cPos.y = 0.1f;
-            DrawCube(cPos, 0.4f, 0.15f, 0.4f, DARKGRAY);
-            DrawCubeWires(cPos, 0.4f, 0.15f, 0.4f, BLACK);
+            // 採取後：光が消え、地面に埋もれた採掘済みの残骸
+            cPos.y = 0.08f;
+            if (DataManager::loadedModels.count("Item_Mineral") > 0) {
+                DrawModelEx(DataManager::loadedModels["Item_Mineral"].model, cPos, { 0, 1, 0 }, 0.0f, { 0.95f, 0.45f, 0.95f }, Color{ 90, 95, 105, 255 });
+            }
+            else {
+                DrawCube(cPos, 0.5f, 0.15f, 0.5f, DARKGRAY);
+                DrawCubeWires(cPos, 0.5f, 0.15f, 0.5f, BLACK);
+            }
         }
     }
 }
