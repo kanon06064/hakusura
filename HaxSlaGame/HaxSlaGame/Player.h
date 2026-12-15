@@ -26,6 +26,10 @@ public:
     int gold;
     bool isAttacking;
 
+    // ★ 3段コンボ管理用変数
+    int activeComboStep;    // 現在繰り出しているコンボ段数 (0: 1段目, 1: 2段目, 2: 3段目)
+    float comboResetTimer;  // 次のコンボ入力を受け付ける猶予タイマー
+
     float critRate;
     float critMultiplier;
     float armorPenetration;
@@ -75,7 +79,6 @@ public:
     float smashChargeMax;
     Vector3 smashChargeDir;
 
-    // ★ 残像管理用
     std::vector<PlayerGhost> ghosts;
     float ghostSpawnTimer;
 

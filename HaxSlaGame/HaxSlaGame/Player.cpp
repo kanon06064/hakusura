@@ -46,6 +46,9 @@ expToNext(100), skillPoints(0), gold(0)
 	equippedWeapons[0] = NONE; equippedWeapons[1] = NONE;
 	for (int i = 0; i < 5; i++) equippedArmor[i].id = -1;
 
+	activeComboStep = 0;
+	comboResetTimer = 0.0f;
+
 	critRate = 0.15f;
 	critMultiplier = 1.75f;
 	armorPenetration = 0.0f;
@@ -502,8 +505,8 @@ bool Player::HasStatusImmunity(int element) const {
 DamageResult Player::CalculateDamageToEnemy(const Enemy& target, float distance, WeaponType wType, bool isSkill) {
 	DamageResult res;
 
-	float totalBonus = GetItemTotalAtkBonus(equippedData[activeSlot]);
-	float baseAtk = attackPower + totalBonus;
+	// attackPower には武器の基本値＋モディファイアが既に完全に合算されています
+	float baseAtk = attackPower;
 	if (isSkill) baseAtk *= 2.5f;
 
 	if (hasElementalOverload) baseAtk *= 0.75f;
@@ -672,6 +675,9 @@ int Player::GetItemTier(const ItemData& item) {
 	return tier;
 }
 
+// =============================================================================
+// ★ 装備（武器・防具）＆スキルによる総合ステータス再計算（完全修正版）
+// =============================================================================
 void Player::RecalculateStats() {
 	float bHp = 100.0f + (level - 1) * 20.0f;
 	float bAtk = 12.0f + (level - 1) * 2.0f;
@@ -699,6 +705,7 @@ void Player::RecalculateStats() {
 	hasElementalOverload = false;
 	hasUndyingWill = false;
 
+	// 1. スキルツリーパッシブの合算
 	for (const auto& node : skillTree) {
 		if (node.unlocked) {
 			bAtk += node.atkAdd;
@@ -729,22 +736,46 @@ void Player::RecalculateStats() {
 		}
 	}
 
+	// 2. 防具（5部位）の性能とモディファイアを合算
+	for (int i = 0; i < 5; i++) {
+		if (equippedArmor[i].id != -1) {
+			Modifier m = DataManager::GetModifier(equippedArmor[i].modifierId);
+			bHp += equippedArmor[i].hpBonus + m.hp;
+			bDef += equippedArmor[i].defBonus + m.def;
+			bAtk += equippedArmor[i].atkBonus + m.atk;
+			bSpd += equippedArmor[i].speedBonus + m.spd;
+
+			if (m.id == 4) critRate += 0.05f;
+			if (m.id == 6) { critRate += 0.08f; armorPenetration += 0.10f; }
+			if (m.id == 7) { critRate += 0.12f; critMultiplier += 0.35f; armorPenetration += 0.15f; }
+		}
+	}
+
+	// 3. ★ 装備中の武器（activeSlot）の性能とモディファイアを完全合算！
+	if (equippedData[activeSlot].id != -1) {
+		const ItemData& curWpn = equippedData[activeSlot];
+		Modifier wm = DataManager::GetModifier(curWpn.modifierId);
+
+		bAtk += curWpn.atkBonus + wm.atk;
+		bDef += curWpn.defBonus + wm.def;
+		bHp += curWpn.hpBonus + wm.hp;
+		bSpd += curWpn.speedBonus + wm.spd;
+
+		// 武器モディファイアの特殊効果（会心・貫通）
+		if (wm.id == 4) critRate += 0.05f; // 鋭い
+		if (wm.id == 5) bAtk += 4.0f;      // 強力な
+		if (wm.id == 6) { critRate += 0.08f; armorPenetration += 0.10f; } // 達人の
+		if (wm.id == 7) { critRate += 0.12f; critMultiplier += 0.35f; armorPenetration += 0.15f; } // 伝説の
+	}
+
+	// 4. バフ・デバフ倍率
 	if (zoukyouTimer > 0) bAtk *= 1.5f;
 	if (kongoTimer > 0) bDef += 20.0f;
 
 	bAtk *= (1.0f - status.GetAttackReductionRate());
 	bDef *= (1.0f - status.GetDefenseReductionRate());
 
-	for (int i = 0; i < 5; i++) if (equippedArmor[i].id != -1) {
-		Modifier m = DataManager::GetModifier(equippedArmor[i].modifierId);
-		bHp += equippedArmor[i].hpBonus + m.hp; bDef += equippedArmor[i].defBonus + m.def;
-		bAtk += equippedArmor[i].atkBonus + m.atk; bSpd += equippedArmor[i].speedBonus + m.spd;
-
-		if (m.id == 4) critRate += 0.05f;
-		if (m.id == 6) { critRate += 0.08f; armorPenetration += 0.10f; }
-		if (m.id == 7) { critRate += 0.12f; critMultiplier += 0.35f; armorPenetration += 0.15f; }
-	}
-
+	// 5. キーストーンの最終補正
 	if (hasGlassCannon) bHp *= 0.65f;
 	if (hasBloodPact) bHp *= 0.80f;
 	if (hasUnstoppableColossus) {
@@ -752,7 +783,10 @@ void Player::RecalculateStats() {
 		bSpd *= 0.80f;
 	}
 
-	maxHp = bHp; attackPower = bAtk; defense = bDef; baseSpeed = bSpd;
+	maxHp = bHp;
+	attackPower = bAtk; // HUDに表示されるATKと実際の攻撃力が完全に一致！
+	defense = bDef;
+	baseSpeed = bSpd;
 	if (hp > maxHp) hp = maxHp;
 }
 
@@ -841,141 +875,284 @@ void Player::UpdateHuntQuest(int eId) { for (auto& q : activeQuests) if (!q.isCo
 bool Player::CheckGatherQuest(int itemId, int count) { int sum = 0; for (auto& i : inventoryItems) if (i.id == itemId) sum += i.count; return sum >= count; }
 void Player::CompleteQuest(int qId) { for (auto it = activeQuests.begin(); it != activeQuests.end(); ++it) if (it->questId == qId) { QuestData d = DataManager::GetQuestData(qId); gold += d.rewardGold; if (d.rewardItemId != -1) { ItemData r = DataManager::GetItemConfigCopy(d.rewardItemId); r.count = d.rewardItemCount; AddToInventory(r); } clearedQuests.push_back(qId); activeQuests.erase(it); AudioManager::PlaySE(SE_REFORGE); return; } }
 
-// 通常攻撃（敵だけでなく樽の破壊判定も実行）
+// 通常攻撃（3段コンボ対応）
 void Player::PerformAttack(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, EffectManager& fx) {
-	AudioManager::PlaySE(SE_ATTACK);
+	int currentStep = activeComboStep;
+	activeComboStep = (activeComboStep + 1) % 3;
+	comboResetTimer = 0.55f;
+
 	Vector3 origin = Vector3Add(position, { 0, 0.75f, 0 });
 	int weaponElem = equippedData[activeSlot].element;
 
+	// 1. 杖 (WAND)
 	if (currentWeapon == WAND) {
-		float totalBonus = GetItemTotalAtkBonus(equippedData[activeSlot]);
-		float wandDmg = (attackPower + totalBonus) * 1.35f;
-		fx.SpawnProjectile(origin, ad, 16.0f, 1, true, wandDmg, weaponElem);
+		attackTimer = (currentStep == 2) ? 0.45f : 0.28f;
+		animTime = 0.0f;
+
+		float baseWandDmg = attackPower * 1.25f;
+
+		if (currentStep == 0) {
+			fx.SpawnProjectile(origin, ad, 18.0f, 0, true, baseWandDmg, weaponElem);
+			AudioManager::PlaySE(SE_ATTACK);
+		}
+		else if (currentStep == 1) {
+			for (int i = -1; i <= 1; i++) {
+				float angle = i * 15.0f * DEG2RAD; float c = cosf(angle), s = sinf(angle);
+				Vector3 dir = { ad.x * c - ad.z * s, 0.0f, ad.x * s + ad.z * c };
+				fx.SpawnProjectile(origin, dir, 16.0f, 0, true, baseWandDmg * 0.85f, weaponElem);
+			}
+			AudioManager::PlaySE(SE_ATTACK);
+		}
+		else {
+			fx.SpawnProjectile(origin, ad, 20.0f, 1, true, baseWandDmg * 2.0f, weaponElem);
+			AudioManager::PlaySE(SE_REFORGE);
+			fx.ShakeScreen(0.12f, 0.25f);
+		}
+		return;
 	}
-	else {
-		EffectType type = FX_SLASH;
-		Color fxCol = SKYBLUE;
-		float atkRange = 2.7f;
 
-		if (currentWeapon == SPEAR) {
-			type = FX_THRUST;
-			fxCol = SKYBLUE;
-			atkRange = 5.0f;
+	// 2. 近接武器（剣・槍・斧）
+	float stepDist = 0.0f;
+	float atkRange = 2.7f;
+	float comboDmgMultiplier = 1.0f;
+	EffectType effType = FX_SLASH;
+	Color fxCol = SKYBLUE;
+	bool isSpinAttack = false;
+
+	if (currentWeapon == SWORD) {
+		atkRange = 2.7f;
+		effType = FX_SLASH;
+
+		if (currentStep == 0) {
+			stepDist = 0.0f;
+			comboDmgMultiplier = 1.0f;
+			attackTimer = 0.25f;
+			AudioManager::PlaySE(SE_ATTACK);
 		}
-		else if (currentWeapon == AXE) {
-			type = FX_SMASH;
-			fxCol = ORANGE;
+		else if (currentStep == 1) {
+			stepDist = 0.35f;
+			comboDmgMultiplier = 1.18f;
 			atkRange = 3.0f;
+			attackTimer = 0.28f;
+			AudioManager::PlaySE(SE_ATTACK);
 		}
-
-		if (weaponElem != ELEM_NONE) {
-			fxCol = GetElementColor(weaponElem);
+		else {
+			stepDist = 0.80f;
+			comboDmgMultiplier = 1.65f;
+			atkRange = 3.5f;
+			attackTimer = 0.44f;
+			isSpinAttack = true;
+			AudioManager::PlaySE(SE_REFORGE);
 		}
+	}
+	else if (currentWeapon == SPEAR) {
+		effType = FX_THRUST;
 
-		fx.SpawnEffect(origin, ad, type, fxCol, atkRange);
+		if (currentStep == 0) {
+			stepDist = 0.0f;
+			atkRange = 5.0f;
+			comboDmgMultiplier = 1.0f;
+			attackTimer = 0.28f;
+			AudioManager::PlaySE(SE_ATTACK);
+		}
+		else if (currentStep == 1) {
+			stepDist = 0.40f;
+			atkRange = 5.4f;
+			comboDmgMultiplier = 1.20f;
+			attackTimer = 0.30f;
+			AudioManager::PlaySE(SE_ATTACK);
+		}
+		else {
+			stepDist = 0.90f;
+			atkRange = 6.8f;
+			comboDmgMultiplier = 1.70f;
+			attackTimer = 0.46f;
+			AudioManager::PlaySE(SE_REFORGE);
+		}
+	}
+	else if (currentWeapon == AXE) {
+		if (currentStep == 0) {
+			stepDist = 0.0f;
+			atkRange = 3.0f;
+			comboDmgMultiplier = 1.05f;
+			effType = FX_SMASH;
+			attackTimer = 0.32f;
+			AudioManager::PlaySE(SE_ATTACK);
+		}
+		else if (currentStep == 1) {
+			stepDist = 0.40f;
+			atkRange = 3.2f;
+			comboDmgMultiplier = 1.25f;
+			effType = FX_SLASH;
+			attackTimer = 0.34f;
+			AudioManager::PlaySE(SE_ATTACK);
+		}
+		else {
+			stepDist = 1.10f;
+			atkRange = 3.8f;
+			comboDmgMultiplier = 1.85f;
+			effType = FX_SMASH;
+			attackTimer = 0.48f;
+			AudioManager::PlaySE(SE_REFORGE);
+		}
+	}
 
-		bool hitAny = false;
-		bool anyCrit = false;
-		int totalDmgDealt = 0;
+	animTime = 0.0f;
 
-		for (auto& e : enemies) {
-			float dist = Vector3Distance(e.position, position);
-			if (dist <= atkRange + e.radius) {
-				if (!d.HasLineOfSight(position, e.position)) continue;
+	if (stepDist > 0.0f) {
+		Vector3 stepVel = Vector3Scale(Vector3Normalize(ad), stepDist);
+		Vector3 nextPosX = Vector3Add(position, { stepVel.x, 0, 0 });
+		Vector3 nextPosZ = Vector3Add(position, { 0, 0, stepVel.z });
 
-				Vector3 toEnemy = Vector3Normalize(Vector3Subtract(e.position, position));
-				float dot = Vector3DotProduct(ad, toEnemy);
-				float requiredDot = (currentWeapon == SPEAR) ? 0.6f : 0.0f;
+		if (!d.CheckCollisionRadius(nextPosX, radius) && !d.CheckBarrelCollision(nextPosX, radius)) {
+			position.x = nextPosX.x;
+		}
+		if (!d.CheckCollisionRadius(nextPosZ, radius) && !d.CheckBarrelCollision(nextPosZ, radius)) {
+			position.z = nextPosZ.z;
+		}
+	}
 
-				if (dot >= requiredDot) {
-					DamageResult dmgRes = CalculateDamageToEnemy(e, dist, currentWeapon, false);
-					if (dmgRes.isCrit) anyCrit = true;
+	if (weaponElem != ELEM_NONE) {
+		fxCol = GetElementColor(weaponElem);
+	}
+	if (currentStep == 2) {
+		fxCol = (weaponElem != ELEM_NONE) ? GetElementColor(weaponElem) : GOLD;
+	}
 
-					e.hp -= dmgRes.damage;
-					totalDmgDealt += dmgRes.damage;
+	fx.SpawnEffect(origin, ad, effType, fxCol, atkRange);
 
-					e.ApplyKnockback(ad, dmgRes.isCrit ? 1.8f : 1.0f, d);
+	if (currentStep == 2) {
+		if (currentWeapon == AXE) {
+			Vector3 impactPos = Vector3Add(position, Vector3Scale(ad, 1.4f));
+			fx.SpawnEffect(impactPos, { 0, 1, 0 }, FX_SMASH, fxCol, 3.2f);
+			fx.ShakeScreen(0.30f, 0.60f);
+		}
+		else if (currentWeapon == SWORD) {
+			fx.SpawnEffect(position, { 0, 1, 0 }, FX_SMASH, fxCol, 3.5f);
+			fx.ShakeScreen(0.20f, 0.40f);
+		}
+		else if (currentWeapon == SPEAR) {
+			fx.ShakeScreen(0.22f, 0.45f);
+		}
+	}
 
-					Color hitCol = (weaponElem != ELEM_NONE) ? GetElementColor(weaponElem) : (dmgRes.isCrit ? GOLD : RED);
-					fx.SpawnDamageText(e.position, dmgRes.damage, dmgRes.isCrit);
-					fx.SpawnEffect(e.position, { 0,0,0 }, FX_HIT, hitCol);
+	bool hitAny = false;
+	bool anyCrit = false;
+	int totalDmgDealt = 0;
 
-					if (weaponElem != ELEM_NONE) {
-						int statusChance = (dmgRes.elemMultiplier > 1.1f) ? 60 : 35;
-						if (GetRandomValue(1, 100) <= statusChance) {
-							e.status.ApplyStatus(weaponElem, 3.5f, (float)dmgRes.damage);
+	for (auto& e : enemies) {
+		float dist = Vector3Distance(e.position, position);
+		if (dist <= atkRange + e.radius) {
+			if (!d.HasLineOfSight(position, e.position)) continue;
 
-							std::string logKey = "";
-							if (weaponElem == ELEM_HELLFIRE) logKey = "LOG_STATUS_BURN";
-							else if (weaponElem == ELEM_ROT) logKey = "LOG_STATUS_ROT";
-							else if (weaponElem == ELEM_SOUL) logKey = "LOG_STATUS_CHILL";
-							else if (weaponElem == ELEM_ABYSS) logKey = "LOG_STATUS_CURSE";
+			Vector3 toEnemy = Vector3Normalize(Vector3Subtract(e.position, position));
+			float dot = Vector3DotProduct(ad, toEnemy);
+			float requiredDot = 0.0f;
 
-							if (!logKey.empty() && DataManager::uiStrings.count(logKey)) {
-								UI::AddSystemLog(TextFormat(DataManager::uiStrings[logKey].c_str(), e.data.name.c_str()), hitCol);
-							}
+			if (currentWeapon == SPEAR) {
+				requiredDot = (currentStep == 2) ? 0.70f : 0.55f;
+			}
+			else if (isSpinAttack) {
+				requiredDot = -1.0f;
+			}
+
+			if (dot >= requiredDot) {
+				DamageResult dmgRes = CalculateDamageToEnemy(e, dist, currentWeapon, false);
+				dmgRes.damage = (int)((float)dmgRes.damage * comboDmgMultiplier);
+				if (dmgRes.isCrit) anyCrit = true;
+
+				e.hp -= dmgRes.damage;
+				totalDmgDealt += dmgRes.damage;
+
+				float kbForce = (currentStep == 2) ? (currentWeapon == SPEAR ? 3.8f : 3.0f) : (dmgRes.isCrit ? 1.8f : 1.0f);
+				Vector3 kbDir = isSpinAttack ? toEnemy : ad;
+				e.ApplyKnockback(kbDir, kbForce, d);
+
+				Color hitCol = (weaponElem != ELEM_NONE) ? GetElementColor(weaponElem) : (dmgRes.isCrit ? GOLD : RED);
+				fx.SpawnDamageText(e.position, dmgRes.damage, dmgRes.isCrit);
+				fx.SpawnEffect(e.position, { 0,0,0 }, FX_HIT, hitCol);
+
+				if (weaponElem != ELEM_NONE) {
+					int statusChance = (dmgRes.elemMultiplier > 1.1f) ? 60 : 35;
+					if (GetRandomValue(1, 100) <= statusChance) {
+						e.status.ApplyStatus(weaponElem, 3.5f, (float)dmgRes.damage);
+
+						std::string logKey = "";
+						if (weaponElem == ELEM_HELLFIRE) logKey = "LOG_STATUS_BURN";
+						else if (weaponElem == ELEM_ROT) logKey = "LOG_STATUS_ROT";
+						else if (weaponElem == ELEM_SOUL) logKey = "LOG_STATUS_CHILL";
+						else if (weaponElem == ELEM_ABYSS) logKey = "LOG_STATUS_CURSE";
+
+						if (!logKey.empty() && DataManager::uiStrings.count(logKey)) {
+							UI::AddSystemLog(TextFormat(DataManager::uiStrings[logKey].c_str(), e.data.name.c_str()), hitCol);
 						}
 					}
-
-					if (dmgRes.isSweetSpot) {
-						UI::AddSystemLog(T("LOG_SWEET_SPOT", "★ SWEET SPOT! ★"), GOLD);
-					}
-
-					if (dmgRes.elemMultiplier > 1.1f) {
-						std::string weakFmt = DataManager::uiStrings.count("LOG_WEAKNESS_HIT") ? DataManager::uiStrings["LOG_WEAKNESS_HIT"] : "★ %s WEAKNESS! %d DMG! ★";
-						UI::AddSystemLog(TextFormat(weakFmt.c_str(), e.data.name.c_str(), dmgRes.damage), hitCol);
-					}
-					else if (dmgRes.elemMultiplier < 0.9f) {
-						std::string resFmt = DataManager::uiStrings.count("LOG_RESISTED_ATTACK") ? DataManager::uiStrings["LOG_RESISTED_ATTACK"] : "[RESIST] %s: %d DMG";
-						UI::AddSystemLog(TextFormat(resFmt.c_str(), e.data.name.c_str(), dmgRes.damage), LIGHTGRAY);
-					}
-					else if (dmgRes.isCrit) {
-						UI::AddSystemLog(TextFormat(DataManager::uiStrings["LOG_CRIT_DEALT"].c_str(), e.data.name.c_str(), dmgRes.damage), GOLD);
-					}
-					else {
-						UI::AddSystemLog(TextFormat(DataManager::uiStrings["LOG_DMG_DEALT"].c_str(), e.data.name.c_str(), dmgRes.damage), ORANGE);
-					}
-
-					e.hudTimer = 5.0f;
-					isStealth = false;
-					hitAny = true;
 				}
-			}
-		}
 
-		// 通常攻撃による樽の破壊判定
-		for (auto& b : d.barrels) {
-			if (b.destroyed) continue;
-			float dist = Vector3Distance(position, b.pos);
-			if (dist <= atkRange + b.radius) {
-				Vector3 toBarrel = Vector3Normalize(Vector3Subtract(b.pos, position));
-				float dot = Vector3DotProduct(ad, toBarrel);
-				float reqDot = (currentWeapon == SPEAR) ? 0.6f : 0.0f;
-				if (dot >= reqDot) {
-					b.destroyed = true;
+				if (dmgRes.isSweetSpot) {
+					UI::AddSystemLog(T("LOG_SWEET_SPOT", "★ SWEET SPOT! ★"), GOLD);
 				}
+
+				if (currentStep == 2) {
+					std::string finFmt = DataManager::uiStrings.count("LOG_COMBO_FINISH") ? DataManager::uiStrings["LOG_COMBO_FINISH"] : "FINISH! %s: %d DAMAGE!";
+					UI::AddSystemLog(TextFormat(finFmt.c_str(), e.data.name.c_str(), dmgRes.damage), GOLD);
+				}
+				else if (dmgRes.elemMultiplier > 1.1f) {
+					std::string weakFmt = DataManager::uiStrings.count("LOG_WEAKNESS_HIT") ? DataManager::uiStrings["LOG_WEAKNESS_HIT"] : "★ %s WEAKNESS! %d DAMAGE! ★";
+					Color elemCol = Player::GetElementColor(weaponElem);
+					UI::AddSystemLog(TextFormat(weakFmt.c_str(), e.data.name.c_str(), dmgRes.damage), elemCol);
+				}
+				else if (dmgRes.elemMultiplier < 0.9f) {
+					std::string resFmt = DataManager::uiStrings.count("LOG_RESISTED_ATTACK") ? DataManager::uiStrings["LOG_RESISTED_ATTACK"] : "[RESIST] %s: %d DAMAGE";
+					UI::AddSystemLog(TextFormat(resFmt.c_str(), e.data.name.c_str(), dmgRes.damage), LIGHTGRAY);
+				}
+				else if (dmgRes.isCrit) {
+					std::string critFmt = DataManager::uiStrings.count("LOG_CRIT_DEALT") ? DataManager::uiStrings["LOG_CRIT_DEALT"] : "CRIT! %s: %d DAMAGE!";
+					UI::AddSystemLog(TextFormat(critFmt.c_str(), e.data.name.c_str(), dmgRes.damage), GOLD);
+				}
+				else {
+					std::string dmgFmt = DataManager::uiStrings.count("LOG_DMG_DEALT") ? DataManager::uiStrings["LOG_DMG_DEALT"] : "%s: %d DAMAGE!";
+					UI::AddSystemLog(TextFormat(dmgFmt.c_str(), e.data.name.c_str(), dmgRes.damage), ORANGE);
+				}
+
+				e.hudTimer = 5.0f;
+				isStealth = false;
+				hitAny = true;
 			}
 		}
+	}
 
-		if (hitAny && totalDmgDealt > 0) {
-			ApplyLifesteal(totalDmgDealt, fx);
+	for (auto& b : d.barrels) {
+		if (b.destroyed) continue;
+		float dist = Vector3Distance(position, b.pos);
+		if (dist <= atkRange + b.radius) {
+			Vector3 toBarrel = Vector3Normalize(Vector3Subtract(b.pos, position));
+			float dot = Vector3DotProduct(ad, toBarrel);
+			float reqDot = (currentWeapon == SPEAR) ? 0.55f : (isSpinAttack ? -1.0f : 0.0f);
+			if (dot >= reqDot) {
+				b.destroyed = true;
+			}
 		}
+	}
 
-		if (hitAny) {
-			if (anyCrit) {
-				fx.TriggerHitStop(0.08f);
-				fx.ShakeScreen(0.18f, 0.35f);
-			}
-			else if (currentWeapon == AXE) {
-				fx.TriggerHitStop(0.08f);
-				fx.ShakeScreen(0.12f, 0.25f);
-			}
-			else if (currentWeapon == SPEAR) {
-				fx.TriggerHitStop(0.05f);
-			}
-			else if (currentWeapon == SWORD) {
-				fx.TriggerHitStop(0.04f);
-			}
+	if (hitAny && totalDmgDealt > 0) {
+		ApplyLifesteal(totalDmgDealt, fx);
+	}
+
+	if (hitAny) {
+		if (currentStep == 2) {
+			float stopTime = (currentWeapon == AXE) ? 0.15f : 0.12f;
+			fx.TriggerHitStop(stopTime);
+		}
+		else if (anyCrit) {
+			fx.TriggerHitStop(0.08f);
+			fx.ShakeScreen(0.18f, 0.35f);
+		}
+		else if (currentStep == 1) {
+			fx.TriggerHitStop(0.06f);
+		}
+		else {
+			fx.TriggerHitStop(0.04f);
 		}
 	}
 }
@@ -1004,11 +1181,11 @@ void Player::PerformSmash(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, E
 			fx.SpawnEffect(e.position, { 0,0,0 }, FX_HIT, dmgRes.isCrit ? GOLD : RED);
 
 			if (dmgRes.isCrit) {
-				std::string critFmt = DataManager::uiStrings.count("LOG_SMASH_CRIT") ? DataManager::uiStrings["LOG_SMASH_CRIT"] : "★ SMASH CRIT! %s: %d DMG! ★";
+				std::string critFmt = DataManager::uiStrings.count("LOG_SMASH_CRIT") ? DataManager::uiStrings["LOG_SMASH_CRIT"] : "SMASH CRIT! %s: %d DAMAGE!";
 				UI::AddSystemLog(TextFormat(critFmt.c_str(), e.data.name.c_str(), dmgRes.damage), GOLD);
 			}
 			else {
-				std::string smashFmt = DataManager::uiStrings.count("LOG_SMASH_HIT") ? DataManager::uiStrings["LOG_SMASH_HIT"] : "SMASH: %s: %d DMG!";
+				std::string smashFmt = DataManager::uiStrings.count("LOG_SMASH_HIT") ? DataManager::uiStrings["LOG_SMASH_HIT"] : "SMASH: %s: %d DAMAGE!";
 				UI::AddSystemLog(TextFormat(smashFmt.c_str(), e.data.name.c_str(), dmgRes.damage), ORANGE);
 			}
 
@@ -1018,7 +1195,6 @@ void Player::PerformSmash(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, E
 		}
 	}
 
-	// 強撃による樽の破壊
 	for (auto& b : d.barrels) {
 		if (b.destroyed) continue;
 		if (Vector3Distance(position, b.pos) <= 4.5f + b.radius) {
@@ -1042,7 +1218,7 @@ void Player::PerformSmash(Vector3 ad, std::vector<Enemy>& enemies, Dungeon& d, E
 	}
 }
 
-// 毎フレームの更新処理（★ リンカーエラーの対象だった関数です）
+// 毎フレームの更新処理
 void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, EffectManager& fx, bool stop) {
 	if (stop) return;
 	float dt = GetFrameTime();
@@ -1225,11 +1401,19 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 		}
 	}
 
+	// コンボタイマー更新と攻撃入力
 	if (attackTimer > 0) attackTimer -= dt;
+
+	if (comboResetTimer > 0.0f) {
+		comboResetTimer -= dt;
+		if (comboResetTimer <= 0.0f) {
+			activeComboStep = 0;
+		}
+	}
+
 	bool attackInput = IsMouseButtonPressed(0) || IsGamepadButtonPressed(0, DataManager::keyConfig.padAttack);
 	if (attackInput && attackTimer <= 0 && !isChargingSmash && currentWeapon != NONE) {
 		PerformAttack(lastAimDir, enemies, d, fx);
-		attackTimer = 0.5f; animTime = 0;
 	}
 
 	bool btnDash = IsKeyPressed(DataManager::keyConfig.dash) || IsGamepadButtonPressed(0, DataManager::keyConfig.padDash);
@@ -1254,7 +1438,13 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 	if (btnSlot4) TriggerSlotSkill(3, enemies, d, fx);
 	if (btnSlot5) TriggerSlotSkill(4, enemies, d, fx);
 
-	if (btnSwap && !isChargingSmash) { activeSlot = 1 - activeSlot; currentWeapon = equippedWeapons[activeSlot]; }
+	// ★ 武器切り替え時（Qキー）にステータス再計算を即座に走らせる！
+	if (btnSwap && !isChargingSmash) {
+		activeSlot = 1 - activeSlot;
+		currentWeapon = equippedWeapons[activeSlot];
+		RecalculateStats(); // 武器のステータス・モディファイアを即座に反映！
+		AudioManager::PlaySE(SE_CLICK);
+	}
 
 	if (attackTimer > 0 || isChargingSmash) modelRotation = atan2f(lastAimDir.x, lastAimDir.z) * RAD2DEG;
 
@@ -1278,7 +1468,7 @@ void Player::Update(Camera3D& cam, Dungeon& d, std::vector<Enemy>& enemies, Effe
 	animTime += dt * pSpd;
 }
 
-// 通常描画（残像ゴースト描画を内包）
+// 通常描画（2段目コンボの逆再生「返し刃」＆残像対応）
 void Player::Draw(bool debug) {
 	if (DataManager::loadedModels.count("Player") == 0) return;
 	GameModel& gm = DataManager::loadedModels["Player"];
@@ -1340,9 +1530,26 @@ void Player::Draw(bool debug) {
 		}
 	}
 
-	// 2. 現在フレームのプレイヤー本体描画
+	// 2. 現在フレームのプレイヤー本体描画（2段目コンボの逆再生計算）
 	ModelAnimation anim = gm.anims[currentAnimIndex];
-	int frame = (currentAnimIndex <= 3) ? (int)fminf(animTime, (float)anim.frameCount - 1) : (int)fmodf(animTime, (float)anim.frameCount);
+	int frame = 0;
+
+	if (currentAnimIndex <= 3) {
+		float maxF = (float)anim.frameCount - 1.0f;
+		int baseFrame = (int)fminf(animTime, maxF);
+
+		// 2段目コンボ実行中（activeComboStep == 2 かつ攻撃硬直中）はアニメーションを逆再生！
+		if (attackTimer > 0.0f && activeComboStep == 2) {
+			frame = (int)maxF - baseFrame;
+			if (frame < 0) frame = 0;
+		}
+		else {
+			frame = baseFrame;
+		}
+	}
+	else {
+		frame = (int)fmodf(animTime, (float)anim.frameCount);
+	}
 
 	UpdateModelAnimation(gm.model, anim, frame);
 	for (int i = 0; i < gm.model.boneCount; i++) gm.model.bindPose[i].scale = { 1.0f, 1.0f, 1.0f };
@@ -1446,7 +1653,7 @@ void Player::DrawSilhouette(Color col) {
 		finalTransform = MatrixMultiply(finalTransform, playerWorld);
 
 		int equipId = equippedData[activeSlot].id;
-		std::string baseKey = (currentWeapon == SWORD) ? "Wpn_Sword" : (currentWeapon == AXE ? "Wpn_Axe" : (currentWeapon == WAND ? "Wpn_Spear" : ""));
+		std::string baseKey = (currentWeapon == SWORD) ? "Wpn_Sword" : (currentWeapon == AXE) ? "Wpn_Axe" : (currentWeapon == WAND ? "Wpn_Wand" : "Wpn_Spear");
 		std::string finalKey = baseKey;
 		std::string customName = equippedData[activeSlot].modelName;
 		if (!customName.empty() && DataManager::loadedModels.count(customName) > 0) finalKey = customName;

@@ -11,6 +11,9 @@ static std::string T(const std::string& key, const std::string& def) {
     return def;
 }
 
+// =============================================================================
+// クラフト (素材を消費して装備を生成する)
+// =============================================================================
 void UI::DrawCraftingMenu(Player& p, Font font, bool& isOpen) {
     static bool wasOpen = false; static float openTimer = 0.0f;
     if (isOpen && !wasOpen) openTimer = 0.0f; wasOpen = isOpen; if (isOpen) openTimer += GetFrameTime();
@@ -95,15 +98,28 @@ void UI::DrawCraftingMenu(Player& p, Font font, bool& isOpen) {
     DrawDetailWindow(font, p);
 }
 
+// =============================================================================
+// ★ 倉庫 (アイテム・素材 ＆ 武器・防具の完全両対応タブシステム)
+// =============================================================================
 void UI::DrawStorage(Player& p, Font font, bool& isOpen, std::vector<ItemData>& sItems, std::vector<ItemData>& sEquip) {
     static bool wasOpen = false;
     static float openTimer = 0.0f;
+    static int storageTab = 0; // 0: アイテム・素材, 1: 武器・防具
     static int transferIdx = -1;
     static bool isDeposit = true;
     static int transferAmount = 1;
     static int transferMax = 1;
 
-    if (isOpen && !wasOpen) { openTimer = 0.0f; transferIdx = -1; }
+    static int equipInvPage = 0;
+    static int equipBoxPage = 0;
+
+    if (isOpen && !wasOpen) {
+        openTimer = 0.0f;
+        transferIdx = -1;
+        storageTab = 0;
+        equipInvPage = 0;
+        equipBoxPage = 0;
+    }
     wasOpen = isOpen;
     if (isOpen) openTimer += GetFrameTime();
 
@@ -111,96 +127,225 @@ void UI::DrawStorage(Player& p, Font font, bool& isOpen, std::vector<ItemData>& 
     bool modalLocked = locked || (transferIdx != -1);
     int sw = GetScreenWidth(), sh = GetScreenHeight();
 
-    DrawRectangle(50, 50, sw - 100, sh - 100, Fade(BLACK, 0.95f));
-    DrawRectangleLinesEx({ 50, 50, (float)sw - 100, (float)sh - 100 }, 3, GOLD);
+    DrawRectangle(50, 40, sw - 100, sh - 80, Fade(BLACK, 0.95f));
+    DrawRectangleLinesEx({ 50, 40, (float)sw - 100, (float)sh - 80 }, 3, GOLD);
+
+    // --- 上部ヘッダー & タブ切り替えボタン ---
+    DrawTextEx(font, T("STORAGE_TITLE", "Storage Vault").c_str(), { 80, 58 }, 24, 1, GOLD);
+
+    Rectangle tabItemBtn = { 260.0f, 54.0f, 170.0f, 38.0f };
+    Rectangle tabEquipBtn = { 440.0f, 54.0f, 170.0f, 38.0f };
+
+    Color tabItemCol = (storageTab == 0) ? DARKBLUE : DARKGRAY;
+    Color tabEquipCol = (storageTab == 1) ? DARKBLUE : DARKGRAY;
+
+    if (UI::DrawButton(tabItemBtn, T("STORAGE_TAB_ITEMS", "Items & Mats").c_str(), font, modalLocked ? Fade(tabItemCol, 0.5f) : tabItemCol) && !modalLocked) {
+        storageTab = 0;
+    }
+    if (UI::DrawButton(tabEquipBtn, T("STORAGE_TAB_EQUIP", "Weapons & Armor").c_str(), font, modalLocked ? Fade(tabEquipCol, 0.5f) : tabEquipCol) && !modalLocked) {
+        storageTab = 1;
+    }
+
+    if (UI::DrawButton({ (float)sw - 160, 54.0f, 100, 38.0f }, T("CLOSE", "Close").c_str(), font, modalLocked ? Fade(RED, 0.5f) : RED) && !modalLocked) isOpen = false;
 
     float leftX = 80.0f;
     float rightX = sw - 430.0f;
 
-    DrawTextEx(font, T("PLAYER_INV", "Player Inv").c_str(), { leftX, 120 }, 20, 1, SKYBLUE);
+    // =========================================================================
+    // タブ 0: アイテム・素材の出し入れ（従来の個数指定＆一括預入）
+    // =========================================================================
+    if (storageTab == 0) {
+        DrawTextEx(font, T("PLAYER_INV", "Player Inv").c_str(), { leftX, 115 }, 20, 1, SKYBLUE);
 
-    int matCountInBag = 0;
-    for (const auto& item : p.inventoryItems) {
-        if (item.type == "MATERIAL") matCountInBag += item.count;
-    }
+        int matCountInBag = 0;
+        for (const auto& item : p.inventoryItems) {
+            if (item.type == "MATERIAL") matCountInBag += item.count;
+        }
 
-    Rectangle depositAllBtn = { leftX + 160.0f, 112.0f, 190.0f, 36.0f };
-    Color depBtnCol = (matCountInBag > 0) ? ORANGE : DARKGRAY;
+        Rectangle depositAllBtn = { leftX + 160.0f, 107.0f, 190.0f, 36.0f };
+        Color depBtnCol = (matCountInBag > 0) ? ORANGE : DARKGRAY;
 
-    if (UI::DrawButton(depositAllBtn, T("DEPOSIT_ALL_MATS", "Deposit All Mats").c_str(), font, modalLocked ? Fade(depBtnCol, 0.4f) : depBtnCol) && !modalLocked && matCountInBag > 0) {
-        for (auto it = p.inventoryItems.begin(); it != p.inventoryItems.end(); ) {
-            if (it->type == "MATERIAL") {
-                bool found = false;
-                for (auto& si : sItems) {
-                    if (si.id == it->id) {
-                        si.count += it->count;
-                        found = true;
-                        break;
+        if (UI::DrawButton(depositAllBtn, T("DEPOSIT_ALL_MATS", "Deposit All Mats").c_str(), font, modalLocked ? Fade(depBtnCol, 0.4f) : depBtnCol) && !modalLocked && matCountInBag > 0) {
+            for (auto it = p.inventoryItems.begin(); it != p.inventoryItems.end(); ) {
+                if (it->type == "MATERIAL") {
+                    bool found = false;
+                    for (auto& si : sItems) {
+                        if (si.id == it->id) {
+                            si.count += it->count;
+                            found = true;
+                            break;
+                        }
                     }
+                    if (!found) {
+                        sItems.push_back(*it);
+                    }
+                    it = p.inventoryItems.erase(it);
                 }
-                if (!found) {
-                    sItems.push_back(*it);
+                else {
+                    ++it;
                 }
-                it = p.inventoryItems.erase(it);
             }
-            else {
-                ++it;
+            AudioManager::PlaySE(SE_SAVE);
+            UI::AddSystemLog(T("LOG_DEPOSITED_ALL_MATS", "Deposited all materials!"), GREEN);
+        }
+
+        const int perP = 10;
+        int mPInv = (int)ceil((float)p.inventoryItems.size() / perP);
+        int mPBox = (int)ceil((float)sItems.size() / perP);
+        if (mPInv < 1) mPInv = 1;
+        if (mPBox < 1) mPBox = 1;
+
+        for (int i = 0; i < perP; i++) {
+            int idx = storageInvPage * perP + i;
+            if (idx >= (int)p.inventoryItems.size()) break;
+
+            Rectangle r = { leftX, (float)160 + i * 42, 350, 38 };
+            DrawRectangleRec(r, modalLocked ? ColorBrightness(DARKGRAY, -0.4f) : DARKGRAY);
+            DrawTextEx(font, TextFormat("%s x%d", p.inventoryItems[idx].name.c_str(), p.inventoryItems[idx].count), { r.x + 10, r.y + 10 }, 18, 1, Player::GetItemRarityColor(p.inventoryItems[idx]));
+
+            if (!modalLocked && CheckCollisionPointRec(GetMousePosition(), r)) {
+                if (IsMouseButtonPressed(0)) OpenDetail(p.inventoryItems[idx]);
+            }
+
+            if (UI::DrawButton({ leftX + 360, r.y, 110, 38 }, T("DEPOSIT", "Deposit >>").c_str(), font, modalLocked ? Fade(BLUE, 0.5f) : BLUE) && !modalLocked) {
+                transferIdx = idx; isDeposit = true; transferAmount = 1; transferMax = p.inventoryItems[idx].count; AudioManager::PlaySE(SE_CLICK);
             }
         }
-        AudioManager::PlaySE(SE_SAVE);
-        UI::AddSystemLog(T("LOG_DEPOSITED_ALL_MATS", "Deposited all materials!"), GREEN);
+
+        float bottomY = sh - 110.0f;
+        if (UI::DrawButton({ leftX, bottomY, 100, 30 }, "<<", font, modalLocked ? GRAY : GRAY) && !modalLocked && storageInvPage > 0) storageInvPage--;
+        if (UI::DrawButton({ leftX + 110, bottomY, 100, 30 }, ">>", font, modalLocked ? GRAY : GRAY) && !modalLocked && storageInvPage < mPInv - 1) storageInvPage++;
+
+        DrawTextEx(font, T("STORAGE_INV", "Storage Inv").c_str(), { rightX, 115 }, 20, 1, GREEN);
+        for (int i = 0; i < perP; i++) {
+            int idx = storageBoxPage * perP + i;
+            if (idx >= (int)sItems.size()) break;
+
+            Rectangle r = { rightX, (float)160 + i * 42, 350, 38 };
+            DrawRectangleRec(r, modalLocked ? ColorBrightness(DARKBLUE, -0.4f) : DARKBLUE);
+            DrawTextEx(font, TextFormat("%s x%d", sItems[idx].name.c_str(), sItems[idx].count), { r.x + 10, r.y + 10 }, 18, 1, Player::GetItemRarityColor(sItems[idx]));
+
+            if (!modalLocked && CheckCollisionPointRec(GetMousePosition(), r)) {
+                if (IsMouseButtonPressed(0)) OpenDetail(sItems[idx]);
+            }
+
+            if (UI::DrawButton({ rightX - 120, r.y, 110, 38 }, T("WITHDRAW", "<< Withdraw").c_str(), font, modalLocked ? Fade(DARKGREEN, 0.5f) : DARKGREEN) && !modalLocked) {
+                transferIdx = idx; isDeposit = false; transferAmount = 1; transferMax = sItems[idx].count; AudioManager::PlaySE(SE_CLICK);
+            }
+        }
+
+        if (UI::DrawButton({ rightX, bottomY, 100, 30 }, "<<", font, modalLocked ? GRAY : GRAY) && !modalLocked && storageBoxPage > 0) storageBoxPage--;
+        if (UI::DrawButton({ rightX + 110, bottomY, 100, 30 }, ">>", font, modalLocked ? GRAY : GRAY) && !modalLocked && storageBoxPage < mPBox - 1) storageBoxPage++;
+    }
+    // =========================================================================
+    // ★ タブ 1: 武器・防具の出し入れ（ワンクリック即時保管・詳細比較対応）
+    // =========================================================================
+    else {
+        DrawTextEx(font, T("PLAYER_EQUIP_INV", "Player Equipment").c_str(), { leftX, 115 }, 20, 1, SKYBLUE);
+
+        const int perP = 9;
+        int mPInv = (int)ceil((float)p.inventoryEquip.size() / perP);
+        int mPBox = (int)ceil((float)sEquip.size() / perP);
+        if (mPInv < 1) mPInv = 1;
+        if (mPBox < 1) mPBox = 1;
+
+        // --- 左側：手持ちの武器・防具 ---
+        for (int i = 0; i < perP; i++) {
+            int idx = equipInvPage * perP + i;
+            if (idx >= (int)p.inventoryEquip.size()) break;
+
+            const ItemData& item = p.inventoryEquip[idx];
+            Rectangle r = { leftX, (float)155 + i * 44, 350, 40 };
+
+            DrawRectangleRec(r, locked ? ColorBrightness(DARKGRAY, -0.4f) : DARKGRAY);
+            DrawRectangleLinesEx(r, 1, DARKGRAY);
+
+            // 性能比較アイコン（緑▲ / 赤▼）
+            int comp = Player::CompareWithEquipped(item, p);
+            float cx = r.x + 12.0f;
+            float cy = r.y + 20.0f;
+            if (comp == 1) {
+                DrawTriangle({ cx, cy - 6.0f }, { cx + 6.0f, cy + 6.0f }, { cx - 6.0f, cy + 6.0f }, LIME);
+            }
+            else if (comp == -1) {
+                DrawTriangle({ cx, cy + 6.0f }, { cx - 6.0f, cy - 6.0f }, { cx + 6.0f, cy - 6.0f }, RED);
+            }
+
+            DrawTextEx(font, Player::GetFullItemName(item).c_str(), { r.x + 24, r.y + 10 }, 17, 1, Player::GetItemRarityColor(item));
+
+            if (!locked && CheckCollisionPointRec(GetMousePosition(), r)) {
+                if (IsMouseButtonPressed(0)) OpenDetail(item);
+            }
+
+            // ワンクリックで倉庫へ預け入れ
+            Rectangle depBtn = { leftX + 360, r.y, 110, 40 };
+            if (UI::DrawButton(depBtn, T("DEPOSIT_EQUIP", "Deposit >>").c_str(), font, locked ? Fade(BLUE, 0.5f) : BLUE) && !locked) {
+                std::string iName = Player::GetFullItemName(item);
+                sEquip.push_back(item);
+                p.inventoryEquip.erase(p.inventoryEquip.begin() + idx);
+                AudioManager::PlaySE(SE_CLICK);
+                std::string logFmt = T("LOG_DEPOSITED_EQUIP", "Deposited: %s");
+                UI::AddSystemLog(TextFormat(logFmt.c_str(), iName.c_str()), SKYBLUE);
+                break;
+            }
+        }
+
+        float bottomY = sh - 105.0f;
+        if (UI::DrawButton({ leftX, bottomY, 100, 30 }, "<<", font, locked ? GRAY : GRAY) && !locked && equipInvPage > 0) equipInvPage--;
+        if (UI::DrawButton({ leftX + 110, bottomY, 100, 30 }, ">>", font, locked ? GRAY : GRAY) && !locked && equipInvPage < mPInv - 1) equipInvPage++;
+
+        // --- 右側：倉庫保管中の武器・防具 ---
+        DrawTextEx(font, T("STORAGE_EQUIP_INV", "Vault Equipment").c_str(), { rightX, 115 }, 20, 1, GREEN);
+
+        for (int i = 0; i < perP; i++) {
+            int idx = equipBoxPage * perP + i;
+            if (idx >= (int)sEquip.size()) break;
+
+            const ItemData& item = sEquip[idx];
+            Rectangle r = { rightX, (float)155 + i * 44, 350, 40 };
+
+            DrawRectangleRec(r, locked ? ColorBrightness(DARKBLUE, -0.4f) : DARKBLUE);
+            DrawRectangleLinesEx(r, 1, DARKBLUE);
+
+            int comp = Player::CompareWithEquipped(item, p);
+            float cx = r.x + 12.0f;
+            float cy = r.y + 20.0f;
+            if (comp == 1) {
+                DrawTriangle({ cx, cy - 6.0f }, { cx + 6.0f, cy + 6.0f }, { cx - 6.0f, cy + 6.0f }, LIME);
+            }
+            else if (comp == -1) {
+                DrawTriangle({ cx, cy + 6.0f }, { cx - 6.0f, cy - 6.0f }, { cx + 6.0f, cy - 6.0f }, RED);
+            }
+
+            DrawTextEx(font, Player::GetFullItemName(item).c_str(), { r.x + 24, r.y + 10 }, 17, 1, Player::GetItemRarityColor(item));
+
+            if (!locked && CheckCollisionPointRec(GetMousePosition(), r)) {
+                if (IsMouseButtonPressed(0)) OpenDetail(item);
+            }
+
+            // ワンクリックで手持ちへ引き出し
+            Rectangle withBtn = { rightX - 120, r.y, 110, 40 };
+            if (UI::DrawButton(withBtn, T("WITHDRAW_EQUIP", "<< Withdraw").c_str(), font, locked ? Fade(DARKGREEN, 0.5f) : DARKGREEN) && !locked) {
+                if (p.inventoryEquip.size() < MAX_EQUIP_INV) {
+                    std::string iName = Player::GetFullItemName(item);
+                    p.inventoryEquip.push_back(item);
+                    sEquip.erase(sEquip.begin() + idx);
+                    AudioManager::PlaySE(SE_CLICK);
+                    std::string logFmt = T("LOG_WITHDRAWN_EQUIP", "Withdrawn: %s");
+                    UI::AddSystemLog(TextFormat(logFmt.c_str(), iName.c_str()), GREEN);
+                }
+                else {
+                    UI::AddSystemLog(T("LOG_EQUIP_INV_FULL", "Equipment inventory full!"), RED);
+                }
+                break;
+            }
+        }
+
+        if (UI::DrawButton({ rightX, bottomY, 100, 30 }, "<<", font, locked ? GRAY : GRAY) && !locked && equipBoxPage > 0) equipBoxPage--;
+        if (UI::DrawButton({ rightX + 110, bottomY, 100, 30 }, ">>", font, locked ? GRAY : GRAY) && !locked && equipBoxPage < mPBox - 1) equipBoxPage++;
     }
 
-    const int perP = 10;
-    int mPInv = (int)ceil((float)p.inventoryItems.size() / perP);
-    int mPBox = (int)ceil((float)sItems.size() / perP);
-    if (mPInv < 1) mPInv = 1;
-    if (mPBox < 1) mPBox = 1;
-
-    for (int i = 0; i < perP; i++) {
-        int idx = storageInvPage * perP + i;
-        if (idx >= (int)p.inventoryItems.size()) break;
-
-        Rectangle r = { leftX, (float)170 + i * 42, 350, 38 };
-        DrawRectangleRec(r, modalLocked ? ColorBrightness(DARKGRAY, -0.4f) : DARKGRAY);
-        DrawTextEx(font, TextFormat("%s x%d", p.inventoryItems[idx].name.c_str(), p.inventoryItems[idx].count), { r.x + 10, r.y + 10 }, 18, 1, Player::GetItemRarityColor(p.inventoryItems[idx]));
-
-        if (!modalLocked && CheckCollisionPointRec(GetMousePosition(), r)) {
-            if (IsMouseButtonPressed(0)) OpenDetail(p.inventoryItems[idx]);
-        }
-
-        if (UI::DrawButton({ leftX + 360, r.y, 110, 38 }, T("DEPOSIT", "Deposit >>").c_str(), font, modalLocked ? Fade(BLUE, 0.5f) : BLUE) && !modalLocked) {
-            transferIdx = idx; isDeposit = true; transferAmount = 1; transferMax = p.inventoryItems[idx].count; AudioManager::PlaySE(SE_CLICK);
-        }
-    }
-
-    float bottomY = sh - 120.0f;
-    if (UI::DrawButton({ leftX, bottomY, 100, 30 }, "<<", font, modalLocked ? GRAY : GRAY) && !modalLocked && storageInvPage > 0) storageInvPage--;
-    if (UI::DrawButton({ leftX + 110, bottomY, 100, 30 }, ">>", font, modalLocked ? GRAY : GRAY) && !modalLocked && storageInvPage < mPInv - 1) storageInvPage++;
-
-    DrawTextEx(font, T("STORAGE_INV", "Storage Inv").c_str(), { rightX, 120 }, 20, 1, GREEN);
-    for (int i = 0; i < perP; i++) {
-        int idx = storageBoxPage * perP + i;
-        if (idx >= (int)sItems.size()) break;
-
-        Rectangle r = { rightX, (float)170 + i * 42, 350, 38 };
-        DrawRectangleRec(r, modalLocked ? ColorBrightness(DARKBLUE, -0.4f) : DARKBLUE);
-        DrawTextEx(font, TextFormat("%s x%d", sItems[idx].name.c_str(), sItems[idx].count), { r.x + 10, r.y + 10 }, 18, 1, Player::GetItemRarityColor(sItems[idx]));
-
-        if (!modalLocked && CheckCollisionPointRec(GetMousePosition(), r)) {
-            if (IsMouseButtonPressed(0)) OpenDetail(sItems[idx]);
-        }
-
-        if (UI::DrawButton({ rightX - 120, r.y, 110, 38 }, T("WITHDRAW", "<< Withdraw").c_str(), font, modalLocked ? Fade(DARKGREEN, 0.5f) : DARKGREEN) && !modalLocked) {
-            transferIdx = idx; isDeposit = false; transferAmount = 1; transferMax = sItems[idx].count; AudioManager::PlaySE(SE_CLICK);
-        }
-    }
-
-    if (UI::DrawButton({ rightX, bottomY, 100, 30 }, "<<", font, modalLocked ? GRAY : GRAY) && !modalLocked && storageBoxPage > 0) storageBoxPage--;
-    if (UI::DrawButton({ rightX + 110, bottomY, 100, 30 }, ">>", font, modalLocked ? GRAY : GRAY) && !modalLocked && storageBoxPage < mPBox - 1) storageBoxPage++;
-
-    if (UI::DrawButton({ (float)sw - 160, 70, 100, 45 }, T("CLOSE", "Close").c_str(), font, modalLocked ? Fade(RED, 0.5f) : RED) && !modalLocked) isOpen = false;
-
+    // --- 個数指定モーダルウィンドウ（アイテム・素材用） ---
     if (transferIdx != -1 && !showDetail) {
         DrawRectangle(0, 0, sw, sh, Fade(BLACK, 0.7f));
         int mw = 420, mh = 260;
@@ -268,6 +413,9 @@ void UI::DrawStorage(Player& p, Font font, bool& isOpen, std::vector<ItemData>& 
     DrawDetailWindow(font, p);
 }
 
+// =============================================================================
+// リフォージ ＆ 属性エンチャント
+// =============================================================================
 void UI::DrawReforgeMenu(Player& p, Font font, bool& isOpen) {
     static bool wasOpen = false; static float openTimer = 0.0f;
     if (isOpen && !wasOpen) openTimer = 0.0f; wasOpen = isOpen; if (isOpen) openTimer += GetFrameTime();
@@ -331,6 +479,7 @@ void UI::DrawReforgeMenu(Player& p, Font font, bool& isOpen) {
             if (DrawButton({ midX + 20, panel1Y + 46, 150, 36 }, T("REFORGE", "Reforge").c_str(), font, locked ? Fade(GREEN, 0.5f) : GREEN) && !locked) {
                 p.gold -= reforgeCost;
                 item.modifierId = DataManager::GetRandomModifierId();
+                p.RecalculateStats();
                 AudioManager::PlaySE(SE_REFORGE);
             }
         }
@@ -339,13 +488,13 @@ void UI::DrawReforgeMenu(Player& p, Font font, bool& isOpen) {
             DrawTextEx(font, T("NOT_ENOUGH_GOLD", "Not Enough Gold").c_str(), { midX + 30, panel1Y + 56 }, 14, 1, RED);
         }
 
-        // 2. 属性エンチャント（深淵除外：業火〜霊怨）
+        // 2. 属性エンチャント
         float panel2Y = 350.0f;
         DrawLine(midX + 20, panel2Y - 8, sw - 100, panel2Y - 8, GRAY);
         DrawTextEx(font, T("TITLE_ENCHANT_ELEM", "[Element Enchant]").c_str(), { midX + 20, panel2Y }, 17, 1, elemCol);
 
         int enchantCost = 150;
-        int reqItemId = 17; // 魔水晶
+        int reqItemId = 17;
         int reqItemCount = 1;
 
         ItemData reqItemCfg = DataManager::GetItemConfigCopy(reqItemId);
@@ -373,6 +522,7 @@ void UI::DrawReforgeMenu(Player& p, Font font, bool& isOpen) {
                 }
 
                 item.element = GetRandomValue(ELEM_HELLFIRE, ELEM_SOUL);
+                p.RecalculateStats();
                 AudioManager::PlaySE(SE_REFORGE);
                 UI::AddSystemLog("Enchanted: " + Player::GetFullItemName(item), Player::GetElementColor(item.element));
             }
@@ -383,7 +533,7 @@ void UI::DrawReforgeMenu(Player& p, Font font, bool& isOpen) {
             DrawTextEx(font, reason.c_str(), { midX + 30, panel2Y + 56 }, 14, 1, RED);
         }
 
-        // 3. 装備分解（Dismantle: 魔水晶＆素材抽出）
+        // 3. 装備分解（Dismantle）
         float panel3Y = 445.0f;
         DrawLine(midX + 20, panel3Y - 8, sw - 100, panel3Y - 8, GRAY);
         DrawTextEx(font, T("DISMANTLE", "Equipment Dismantle").c_str(), { midX + 20, panel3Y }, 17, 1, ORANGE);
@@ -414,6 +564,7 @@ void UI::DrawReforgeMenu(Player& p, Font font, bool& isOpen) {
             p.inventoryEquip.erase(p.inventoryEquip.begin() + reforgeItemIdx);
             reforgeItemIdx = -1;
 
+            p.RecalculateStats();
             AudioManager::PlaySE(SE_SAVE);
             std::string logFmt = T("LOG_DISMANTLE", "%s を分解し、魔水晶x%d と %s x%d を入手！");
             UI::AddSystemLog(TextFormat(logFmt.c_str(), itemName.c_str(), crystalGain, subMatCfg.name.c_str(), subMatGain), GOLD);
@@ -423,6 +574,9 @@ void UI::DrawReforgeMenu(Player& p, Font font, bool& isOpen) {
     DrawDetailWindow(font, p);
 }
 
+// =============================================================================
+// ワープポータル
+// =============================================================================
 void UI::DrawWarpMenu(void* gamePtr, int unlockedDungeon, const std::vector<int>& maxFloors, Font font, bool& isOpen) {
     Game* game = (Game*)gamePtr;
     static bool wasOpen = false; static float openTimer = 0.0f;
@@ -488,6 +642,9 @@ void UI::DrawWarpMenu(void* gamePtr, int unlockedDungeon, const std::vector<int>
     }
 }
 
+// =============================================================================
+// クエストボード
+// =============================================================================
 void UI::DrawQuestMenu(Player& p, Font font, bool& isOpen) {
     static bool wasOpen = false; static float openTimer = 0.0f;
     if (isOpen && !wasOpen) { openTimer = 0.0f; questScroll = 0; } wasOpen = isOpen; if (isOpen) openTimer += GetFrameTime();

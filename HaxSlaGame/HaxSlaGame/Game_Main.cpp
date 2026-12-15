@@ -184,7 +184,10 @@ void Game::LoadAndStart(int slot) {
 void Game::NewGameAndStart(int slot) { currentSlot = slot; InitGame(); }
 
 void Game::SaveCurrentSlot() {
-    if (player) { DataManager::SaveGame(currentSlot, player, floor, currentDungeonId, unlockedDungeonId, maxFloors, storageItems, storageEquip, isPortfolioMode); AudioManager::PlaySE(SE_SAVE); }
+    if (player) {
+        DataManager::SaveGame(currentSlot, player, floor, currentDungeonId, unlockedDungeonId, maxFloors, storageItems, storageEquip, isPortfolioMode);
+        AudioManager::PlaySE(SE_SAVE);
+    }
 }
 
 void Game::SpawnEnemies(int count) {
@@ -414,25 +417,20 @@ void Game::Update() {
             AudioManager::PlayBGM(BGM_NONE);
         }
 
-        // =====================================================================
-        // ★ 破壊された樽（Barrel）の破片・SE・アイテム＆ゴールド物理ドロップ
-        // =====================================================================
+        // 破壊された樽（Barrel）の破片・SE・アイテム＆ゴールド物理ドロップ
         for (auto& b : dungeon.barrels) {
             if (b.destroyed && !b.lootSpawned) {
                 b.lootSpawned = true;
 
-                // 1. 木片破片・土煙エフェクトの発生
                 Vector3 bCenter = Vector3Add(b.pos, { 0, 0.45f, 0 });
                 fxManager.SpawnEffect(bCenter, { 0, 1, 0 }, FX_SMASH, Color{ 160, 110, 60, 255 }, 1.3f);
                 fxManager.SpawnEffect(bCenter, { 0, 1, 0 }, FX_HIT, Color{ 110, 75, 35, 255 }, 1.6f);
                 fxManager.ShakeScreen(0.08f, 0.18f);
                 AudioManager::PlaySE(SE_REFORGE);
 
-                // 2. 中身のドロップ抽選（ハクスラの探索快感！）
                 int roll = GetRandomValue(1, 100);
 
                 if (roll <= 55) {
-                    // 55%の確率でゴールド（金貨）が飛び散る
                     int goldGain = GetRandomValue(15, 60);
                     player->gold += goldGain;
                     ResultScreen::RecordGold(goldGain);
@@ -440,7 +438,6 @@ void Game::Update() {
                     UI::AddSystemLog(TextFormat("+%d G", goldGain), YELLOW);
                 }
                 else if (roll <= 80) {
-                    // 25%の確率で回復キノコ（ID 2）が飛び出す
                     ItemData cfg = DataManager::GetItemConfigCopy(2);
                     if (cfg.id != -1) {
                         DroppedItem di;
@@ -456,7 +453,6 @@ void Game::Update() {
                     }
                 }
                 else {
-                    // 20%の確率で魔水晶（ID 17）または素材が飛び出す
                     int dropMatId = (GetRandomValue(1, 100) <= 60) ? 17 : GetRandomValue(10, 16);
                     ItemData cfg = DataManager::GetItemConfigCopy(dropMatId);
                     if (cfg.id != -1) {
@@ -500,6 +496,7 @@ void Game::Update() {
                         fxManager.SpawnEffect(subPos, { 0, 1, 0 }, FX_SMASH, PURPLE, 2.5f);
                     }
 
+                    // ★ ボス撃破時のSEを鳴らし、バナーとログを表示（セーブは拠点帰還時に実行）
                     AudioManager::PlaySE(SE_SAVE);
 
                     bool isFinalBoss = isPortfolioMode ? (floor == 3) : (currentDungeonId == 2 && floor == 100);
@@ -828,9 +825,13 @@ void Game::WarpToFloor(int targetDungeon, int targetFloor) {
     AudioManager::PlaySE(SE_STAIRS);
 }
 
+// =============================================================================
+// 拠点への帰還処理（★ ボスを倒してホームに戻った瞬間にセーブ実行）
+// =============================================================================
 void Game::ReturnHome() {
     int finishedFloor = floor;
     bool hadActiveSession = ResultScreen::isSessionActive;
+    bool wasBossDefeated = bossDefeated; // 帰還前のボス討伐状態を保持
 
     floor = 0; state = STATE_HOME; bossDefeated = false;
     dungeon.Generate(true, 0, currentDungeonId, unlockedDungeonId);
@@ -841,8 +842,14 @@ void Game::ReturnHome() {
     player->undyingTimer = 0.0f;
     player->RecalculateStats();
 
+    // ★ ボスを倒してホームに戻った瞬間にセーブを実行！
+    if (wasBossDefeated) {
+        SaveCurrentSlot();
+        UI::AddSystemLog(T("LOG_AUTOSAVE", "GAME AUTOSAVED!"), GREEN);
+    }
+
     if (hadActiveSession && finishedFloor > 0) {
-        ResultScreen::FinishSession(finishedFloor, bossDefeated);
+        ResultScreen::FinishSession(finishedFloor, wasBossDefeated);
     }
 
     AudioManager::PlayBGM(BGM_HOME);

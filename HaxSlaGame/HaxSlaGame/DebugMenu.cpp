@@ -8,6 +8,10 @@
 #include "imgui.h"
 #include <string>
 
+// =============================================================================
+// デバッグメニュー用：完全英数字変換ヘルパー（文字化け完全防止）
+// =============================================================================
+
 static std::string GetEngModifierName(int modId) {
     switch (modId) {
     case 1: return "Broken";
@@ -75,36 +79,55 @@ static std::string GetEngFullItemName(const ItemData& item) {
     return fullName;
 }
 
+// =============================================================================
+// デバッグメニュー本体
+// =============================================================================
 void DebugMenu::Draw(Game* game) {
     if (!game) return;
 
-    ImGui::SetNextWindowSize(ImVec2(660, 560), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(720, 620), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Developer Tools (F1 to toggle)")) {
         ImGui::Text("FPS: %d  |  State: %d", GetFPS(), (int)game->state);
         ImGui::Separator();
 
         if (ImGui::BeginTabBar("DebugTabs")) {
+
+            // =================================================================
+            // タブ1: プレイヤー・基本ステータス ＆ 詳細戦闘インスペクター
+            // =================================================================
             if (ImGui::BeginTabItem("Player / Stats")) {
                 Player* p = game->player;
                 if (p) {
-                    ImGui::Text("Level: %d  |  EXP: %d/%d  |  SP: %d", p->level, p->exp, p->expToNext, p->skillPoints);
+                    // --- 基本情報 ---
+                    ImGui::TextColored(ImVec4(1, 0.8f, 0, 1), "[Core Attributes]");
+                    ImGui::Text("Level: %d  |  EXP: %d / %d  |  SP: %d", p->level, p->exp, p->expToNext, p->skillPoints);
                     ImGui::Text("HP: %.0f / %.0f  |  ATK: %.1f  |  DEF: %.1f", p->hp, p->maxHp, p->attackPower, p->defense);
-                    ImGui::Text("Gold: %d G", p->gold);
+                    ImGui::Text("Speed: %.3f  |  Gold: %d G", p->speed, p->gold);
                     ImGui::Separator();
 
-                    if (ImGui::Button("Heal Full HP", ImVec2(120, 30))) {
+                    // --- 操作ボタン群 ---
+                    if (ImGui::Button("Heal Full HP", ImVec2(120, 28))) {
                         p->hp = p->maxHp;
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Gold +100,000", ImVec2(130, 28))) {
+                        p->gold += 100000;
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Unlock All Skills", ImVec2(150, 28))) {
+                        for (auto& node : p->skillTree) node.unlocked = true;
+                        p->RecalculateStats();
                     }
 
                     ImGui::Spacing();
-                    ImGui::TextColored(ImVec4(1, 0.8f, 0, 1), "Level Control:");
+                    ImGui::TextColored(ImVec4(0.4f, 0.8f, 1, 1), "Level Control:");
                     if (ImGui::Button("Lv +1")) { p->level += 1;  p->skillPoints += 3; p->RecalculateStats(); p->hp = p->maxHp; }
                     ImGui::SameLine();
                     if (ImGui::Button("Lv +10")) { p->level += 10; p->skillPoints += 30; p->RecalculateStats(); p->hp = p->maxHp; }
                     ImGui::SameLine();
                     if (ImGui::Button("Lv +99")) { p->level += 99; p->skillPoints += 297; p->RecalculateStats(); p->hp = p->maxHp; }
                     ImGui::SameLine();
-                    if (ImGui::Button("Lv -1 (Level Down)")) {
+                    if (ImGui::Button("Lv -1")) {
                         if (p->level > 1) {
                             p->level -= 1;
                             if (p->skillPoints >= 3) p->skillPoints -= 3;
@@ -114,27 +137,102 @@ void DebugMenu::Draw(Game* game) {
                     }
 
                     ImGui::Spacing();
-                    ImGui::TextColored(ImVec4(0.4f, 0.8f, 1, 1), "Skill Points (SP):");
-                    if (ImGui::Button("SP +1")) { p->skillPoints += 1; }
-                    ImGui::SameLine();
-                    if (ImGui::Button("SP +10")) { p->skillPoints += 10; }
-                    ImGui::SameLine();
-                    if (ImGui::Button("SP +100")) { p->skillPoints += 100; }
-                    ImGui::SameLine();
-                    if (ImGui::Button("Unlock All Skills")) {
-                        for (auto& node : p->skillTree) node.unlocked = true;
-                        p->RecalculateStats();
-                    }
+                    ImGui::Separator();
 
-                    ImGui::Spacing();
-                    ImGui::TextColored(ImVec4(1, 1, 0, 1), "Gold Control:");
-                    if (ImGui::Button("Gold +1,000")) { p->gold += 1000; }
-                    ImGui::SameLine();
-                    if (ImGui::Button("Gold +100,000")) { p->gold += 100000; }
+                    // =========================================================
+                    // ★ ここを追加：現在の詳細ステータス・インスペクター
+                    // =========================================================
+                    if (ImGui::CollapsingHeader("Detailed Combat Formula Inspector", ImGuiTreeNodeFlags_DefaultOpen)) {
+
+                        // 1. 攻撃・オフェンス詳細
+                        if (ImGui::TreeNode("Offense & Damage Multipliers")) {
+                            ImGui::BulletText("Critical Hit Rate:       %.1f %%", p->critRate * 100.0f);
+                            ImGui::BulletText("Critical Multiplier:     %.2f x", p->critMultiplier);
+                            ImGui::BulletText("Armor Penetration:       %.1f %%", p->armorPenetration * 100.0f);
+                            ImGui::BulletText("Status Punish Bonus:     +%.1f %%", p->statusDamageBonus * 100.0f);
+                            ImGui::BulletText("Lifesteal Rate:          %.1f %%", p->lifestealRate * 100.0f);
+                            ImGui::BulletText("Elemental Bonus Potency: +%.1f %%", p->elemPotencyBonus * 100.0f);
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Weapon Sweet Spot Bonuses:");
+                            ImGui::BulletText("Spear Tip Bonus:   +%.1f %% (Base 1.40x)", p->spearSweetBonus * 100.0f);
+                            ImGui::BulletText("Axe Close-up Bonus: +%.1f %% (Base 1.25x)", p->axeSweetBonus * 100.0f);
+                            ImGui::BulletText("Wand Sniper Bonus:  +%.1f %% (Base 1.20x)", p->wandSweetBonus * 100.0f);
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(0.4f, 1, 0.4f, 1), "Combo & Attack State:");
+                            ImGui::BulletText("Active Combo Step: %d / 3", p->activeComboStep + 1);
+                            ImGui::BulletText("Combo Buffer Window: %.2f s", fmaxf(0.0f, p->comboResetTimer));
+                            ImGui::BulletText("Attack Lock Timer:   %.2f s", fmaxf(0.0f, p->attackTimer));
+
+                            ImGui::TreePop();
+                        }
+
+                        // 2. 防御・4属性耐性詳細
+                        if (ImGui::TreeNode("Defense, Resistances & Thorns")) {
+                            float defMitigation = (p->defense > 0.0f) ? (p->defense / (p->defense + 100.0f + (float)p->level * 5.0f)) : 0.0f;
+                            ImGui::BulletText("Armor Damage Reduction:  %.1f %% (vs Level %d)", defMitigation * 100.0f, p->level);
+                            ImGui::BulletText("Damage Reflection:       %.1f %%", p->reflectRate * 100.0f);
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(0.4f, 0.8f, 1, 1), "4-Element Resistances (Armor Total):");
+                            ImGui::BulletText("Hellfire Resistance: %.1f %%", p->GetPlayerElementResistance(ELEM_HELLFIRE) * 100.0f);
+                            ImGui::BulletText("Rot Resistance:      %.1f %%", p->GetPlayerElementResistance(ELEM_ROT) * 100.0f);
+                            ImGui::BulletText("Soul Resistance:     %.1f %%", p->GetPlayerElementResistance(ELEM_SOUL) * 100.0f);
+                            ImGui::BulletText("Abyss Resistance:    %.1f %%", p->GetPlayerElementResistance(ELEM_ABYSS) * 100.0f);
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(1, 0.5f, 0.8f, 1), "Status Immunity Modifiers:");
+                            ImGui::BulletText("Burn Immune:   %s", p->HasStatusImmunity(ELEM_HELLFIRE) ? "YES" : "NO");
+                            ImGui::BulletText("Rot Immune:    %s", p->HasStatusImmunity(ELEM_ROT) ? "YES" : "NO");
+                            ImGui::BulletText("Chill Immune:  %s", p->HasStatusImmunity(ELEM_SOUL) ? "YES" : "NO");
+                            ImGui::BulletText("Curse Immune:  %s", p->HasStatusImmunity(ELEM_ABYSS) ? "YES" : "NO");
+
+                            ImGui::TreePop();
+                        }
+
+                        // 3. バフ・タイマー・状態異常
+                        if (ImGui::TreeNode("Active Buffs, Cooldowns & Debuffs")) {
+                            ImGui::BulletText("Cooldown Reduction: %.1f %%", p->cooldownReduction * 100.0f);
+                            ImGui::BulletText("Active Heal Bonus:  +%.0f HP", p->healBonus);
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(1, 1, 0, 1), "Temporary Buff Timers:");
+                            ImGui::BulletText("Kongo (DEF +20):        %.2f s", fmaxf(0.0f, p->kongoTimer));
+                            ImGui::BulletText("Zoukyou (ATK x1.5):     %.2f s", fmaxf(0.0f, p->zoukyouTimer));
+                            ImGui::BulletText("Stealth:                %.2f s", fmaxf(0.0f, p->stealthTimer));
+                            ImGui::BulletText("Shadowstep Crit Buff:   %.2f s", fmaxf(0.0f, p->shadowstepCritBuffTimer));
+                            ImGui::BulletText("Undying Invincible:     %.2f s (Used: %s)", fmaxf(0.0f, p->undyingTimer), p->undyingUsed ? "YES" : "NO");
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "Current Player Debuffs:");
+                            ImGui::BulletText("Burn  (Hellfire DoT): %.2f s", fmaxf(0.0f, p->status.burn.timer));
+                            ImGui::BulletText("Rot   (DEF -30%%):    %.2f s", fmaxf(0.0f, p->status.rot.timer));
+                            ImGui::BulletText("Chill (Speed -50%%):  %.2f s", fmaxf(0.0f, p->status.chill.timer));
+                            ImGui::BulletText("Curse (ATK -25%%):    %.2f s", fmaxf(0.0f, p->status.curse.timer));
+
+                            ImGui::TreePop();
+                        }
+
+                        // 4. キーストーン（6大特化パッシブ）の有効化状況
+                        if (ImGui::TreeNode("Active Keystones (Major Passives)")) {
+                            ImGui::BulletText("1. Glass Cannon (DMG +40%% / MaxHP -35%%):     %s", p->hasGlassCannon ? "ACTIVE" : "OFF");
+                            ImGui::BulletText("2. Unstoppable Colossus (DEF +50%% / SPD -20%%): %s", p->hasUnstoppableColossus ? "ACTIVE" : "OFF");
+                            ImGui::BulletText("3. Mastery Master (Sweet Spot +25%%):         %s", p->hasMasteryMaster ? "ACTIVE" : "OFF");
+                            ImGui::BulletText("4. Blood Pact (Lifesteal +6%% / MaxHP -20%%):   %s", p->hasBloodPact ? "ACTIVE" : "OFF");
+                            ImGui::BulletText("5. Elemental Overload (Weakness 2.0x / -25%%):  %s", p->hasElementalOverload ? "ACTIVE" : "OFF");
+                            ImGui::BulletText("6. Undying Will (Survive with 1 HP + 3s Inv):  %s", p->hasUndyingWill ? "ACTIVE" : "OFF");
+
+                            ImGui::TreePop();
+                        }
+                    }
                 }
                 ImGui::EndTabItem();
             }
 
+            // =================================================================
+            // タブ2: ダンジョン進行・フロア操作
+            // =================================================================
             if (ImGui::BeginTabItem("Dungeon / Floor")) {
                 ImGui::Text("Current Dungeon: %d  |  Current Floor: %d", game->currentDungeonId, game->floor);
                 ImGui::Text("Boss Defeated: %s", game->bossDefeated ? "YES" : "NO");
@@ -159,6 +257,9 @@ void DebugMenu::Draw(Game* game) {
                 ImGui::EndTabItem();
             }
 
+            // =================================================================
+            // タブ3: 戦闘・敵の操作（完全英名表示）
+            // =================================================================
             if (ImGui::BeginTabItem("Enemies / Combat")) {
                 ImGui::Text("Enemies Count: %d", (int)game->enemies.size());
 
@@ -194,6 +295,9 @@ void DebugMenu::Draw(Game* game) {
                 ImGui::EndTabItem();
             }
 
+            // =================================================================
+            // タブ4: アイテム生成（完全英名表示）
+            // =================================================================
             if (ImGui::BeginTabItem("Item Spawner")) {
                 static int selectElem = 0;
                 const char* elemNames[] = { "None", "Hellfire", "Rot", "Soul", "Abyss" };
@@ -235,6 +339,9 @@ void DebugMenu::Draw(Game* game) {
                 ImGui::EndTabItem();
             }
 
+            // =================================================================
+            // タブ5: 鍛冶・エンチャント・リフォージ（完全英名表示）
+            // =================================================================
             if (ImGui::BeginTabItem("Reforge & Enchant")) {
                 Player* p = game->player;
                 if (p) {
@@ -254,19 +361,20 @@ void DebugMenu::Draw(Game* game) {
 
                         if (ImGui::Button("Random Reforge (Modifier)", ImVec2(220, 32))) {
                             curWpn.modifierId = DataManager::GetRandomModifierId();
+                            p->RecalculateStats();
                         }
 
                         ImGui::Spacing();
                         ImGui::TextColored(ImVec4(0.4f, 0.8f, 1, 1), "Instant Element Enchant:");
-                        if (ImGui::Button("Enchant: Hellfire")) { curWpn.element = ELEM_HELLFIRE; }
+                        if (ImGui::Button("Enchant: Hellfire")) { curWpn.element = ELEM_HELLFIRE; p->RecalculateStats(); }
                         ImGui::SameLine();
-                        if (ImGui::Button("Enchant: Rot")) { curWpn.element = ELEM_ROT; }
+                        if (ImGui::Button("Enchant: Rot")) { curWpn.element = ELEM_ROT; p->RecalculateStats(); }
 
-                        if (ImGui::Button("Enchant: Soul")) { curWpn.element = ELEM_SOUL; }
+                        if (ImGui::Button("Enchant: Soul")) { curWpn.element = ELEM_SOUL; p->RecalculateStats(); }
                         ImGui::SameLine();
-                        if (ImGui::Button("Enchant: Abyss")) { curWpn.element = ELEM_ABYSS; }
+                        if (ImGui::Button("Enchant: Abyss")) { curWpn.element = ELEM_ABYSS; p->RecalculateStats(); }
                         ImGui::SameLine();
-                        if (ImGui::Button("Clear Element")) { curWpn.element = ELEM_NONE; }
+                        if (ImGui::Button("Clear Element")) { curWpn.element = ELEM_NONE; p->RecalculateStats(); }
                     }
                     else {
                         ImGui::TextColored(ImVec4(1, 0.2f, 0.2f, 1), "No Weapon Equipped in active slot!");
@@ -275,6 +383,9 @@ void DebugMenu::Draw(Game* game) {
                 ImGui::EndTabItem();
             }
 
+            // =================================================================
+            // タブ6: 武器オフセット微調整 (Tweaker)
+            // =================================================================
             if (ImGui::BeginTabItem("Weapon Tweaker")) {
                 ImGui::TextColored(ImVec4(1, 0.5f, 0, 1), "Adjust in-hand weapon transform:");
                 ImGui::DragFloat("Scale (Size)", &Player::customWeaponScale, 0.01f, 0.01f, 100.0f);
